@@ -5,13 +5,13 @@
 Wersja po scenariuszu testowym 01 (para: studentka stomatologii i junior SRE, mieszkanie, dom, troje dzieci). Wynik v10 (koniec pracy ok. 55 lat) był zbyt optymistyczny; v11 usuwa przyczyny.
 
 **Ścieżka dochodu**
-- Usunięte gotowe opcje „+8% / +15% realnie co 3 lata”. Ścieżka powstaje z obecnej pensji (albo kwoty z oferty) i awansów z terminem i kwotą potwierdzonymi przez osobę (`dochody.sciezka_awansow`); „nie wiem” = bez awansów, +1% realnie rocznie, większa niepewność w Monte Carlo.
-- Niepotwierdzony skok dochodu (> 15% realnie rocznie) **blokuje** liczenie w `analizy.py` (`POTWIERDZONE_SKOKI`, `--mimo-skokow`).
+- Usunięte gotowe opcje „+8% / +15% realnie co 3 lata”. Domyślnie awanse **z danych rynku dla zawodu** (`k_rynek` / `g_rynek` z WebSearch: raporty płacowe, GUS, ogłoszenia, fora). Kwoty i tempo są korygowane wg typu źródła, bo ludzie chwalą się szybkimi awansami: fora −20% i terminy ×1,4, ankiety −15% i ×1,3, ogłoszenia −10% i ×1,2 (`dochody.sciezka_z_rynku`). Osoba nie musi nic potwierdzać; może podać własne terminy i kwoty albo wybrać „bez awansów” (+1% realnie rocznie). Brak danych rynku = ostrzeżenie i ścieżka bez awansów.
+- Skok dochodu > 15% realnie rocznie z własnych deklaracji **blokuje** liczenie w `analizy.py` (`POTWIERDZONE_SKOKI`, `--mimo-skokow`); skoki z danych rynku nie blokują.
 - Widełki z ogłoszeń i benchmarków portali obniżane o 10% (`zrodlo='ogloszenia'`); scenariusz ostrożny = start i awanse 2 lata później i o 10% niżej.
 - Niepewność dochodu partnera w Monte Carlo (`awans_opoznienie_G`, `dochod_sd_G`); utrata pracy losowana dopiero od startu pracy.
 
 **Wywiad**
-- Tryb ogólny albo dokładny; partner od początku (etap, zawód, forma, kwota z oferty, start pracy); oś czasu każdej osoby (nauka i z czego żyje, staż, start pracy, przejście na działalność); mieszkanie teraz (rodzice / akademik / najem / własne), do kiedy, co potem, wspólne finanse od; zakup: metraż, pokoje, cena za m², wykończenie, parking, pomoc rodziny; ślub; wydatki i podróże w fazach.
+- Tryb ogólny albo dokładny; partner od początku (etap, zawód, forma, kwota z oferty, start pracy); oś czasu każdej osoby (nauka i z czego żyje, staż, start pracy, przejście na działalność); mieszkanie teraz (rodzice / akademik / najem / własne), do kiedy, co potem, wspólne finanse od; zakup: cena z tego, co osoba wie (metraż × cena za m², pokoje × cena za m² z typowym metrażem albo cena całkowita), wykończenie, parking, pomoc rodziny; ślub; wydatki i podróże w fazach.
 - Karta założeń przed liczeniem (`wywiad.py zalozenia`): co przyjęto bez odpowiedzi i uwagi (skok dochodu, za mało pokoi na liczbę dzieci).
 - `ZRODLA` z kluczami parametrów silnika (np. `trav`, nie `podroze`).
 

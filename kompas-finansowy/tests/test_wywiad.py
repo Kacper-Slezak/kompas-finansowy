@@ -137,6 +137,44 @@ def test_polisa_po_smierci_partnera_nie_pogarsza_planu():
     assert z.hole <= bez.hole and (z.ruin_at is None or (bez.ruin_at and z.ruin_at >= bez.ruin_at))
 
 
+RYNEK = {'zrodla': 'test', 'poziomy': [dict(nazwa='junior', lata=0, brutto=7000, zrodlo='forum'),
+                                       dict(nazwa='mid', lata=3, brutto=14000, zrodlo='forum'),
+                                       dict(nazwa='senior', lata=7, brutto=20000, zrodlo='ogloszenia')]}
+
+
+def test_awanse_domyslnie_z_rynku_bez_potwierdzania():
+    """Domyślnie awanse z danych rynku (po korekcie), bez blokady skoków; bez danych - ostrzeżenie i ścieżka bez awansów."""
+    odp = {'tryb': 'ogolny', 'k_brutto': 7000, 'k_zawod': 'programista', 'k_rynek': RYNEK}
+    b = w._buduj(odp)
+    assert b['SKOKI'] == []
+    br = b['BRUTTO']['K']
+    assert 18000 in br.values() and 11200 in br.values()   # senior 20 000 x 0,9; mid 14 000 x 0,8
+    assert any('ścieżka z rynku' in z['tekst'] for z in b['ZALOZENIA'])
+    assert 'rynek zawodu' in b['ZRODLA']['incK']
+    b0 = w._buduj({'tryb': 'ogolny', 'k_brutto': 7000})
+    assert any('Brak danych rynku' in z['tekst'] for z in b0['ZALOZENIA'])
+    assert max(b0['BRUTTO']['K'].values()) < 7000 * 1.6     # tylko +1% realnie rocznie
+    # własne deklaracje ze skokiem nadal do potwierdzenia
+    bw = w._buduj({'tryb': 'ogolny', 'k_brutto': 7000, 'k_awanse': 'wlasne', 'k_awans1_lata': 1, 'k_awans1_brutto': 15000})
+    assert bw['SKOKI']
+    assert w._buduj({'tryb': 'ogolny', 'k_awanse': 'nie_wiem'})['BRUTTO']    # stare odpowiedzi działają
+
+
+def test_mieszkanie_z_tego_co_osoba_wie():
+    """Cena: metraż x cena m², pokoje x cena m² (metraż typowy) albo cena całkowita (metraż szacowany)."""
+    base = {'tryb': 'ogolny', 'cele': ['koniec_pracy', 'mieszkanie'], 'plan_zakupu': 'mieszkanie', 'rok_zakupu': 2030}
+    b1 = w._buduj({**base, 'cena_sposob': 'm2', 'metraz': 50, 'cena_m2': 12000})
+    assert b1['BAZA']['flat_price'] == 600000
+    b2 = w._buduj({**base, 'cena_sposob': 'pokoje', 'pokoje': 3, 'cena_m2': 12000})
+    assert b2['BAZA']['flat_price'] == 60 * 12000
+    b3 = w._buduj({**base, 'cena_sposob': 'kwota', 'cena_calkowita': 770000})
+    assert b3['BAZA']['flat_price'] == 770000 and b3['BAZA']['flat_fees'] == 10 * 70 + 450
+    assert any('oszacowane z ceny' in z['tekst'] for z in b3['ZALOZENIA'])
+    ids = _ids({**base, 'cena_sposob': 'kwota'})
+    assert 'cena_calkowita' in ids and 'metraz' not in ids and 'pokoje' not in ids and 'cena_m2' not in ids
+    assert 'metraz' not in _ids({**base, 'cena_sposob': 'pokoje'})
+
+
 if __name__ == '__main__':
     fails = 0
     for name, f in sorted(globals().items()):

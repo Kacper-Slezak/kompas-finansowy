@@ -12,9 +12,12 @@ Tryby (pierwsze pytanie): 'ogolny' - kilka kart, reszta to jawne założenia (po
 'dokladny' - osie czasu obu osób, staż, zmiana formy zatrudnienia, wydatki i podróże w fazach,
 mieszkanie krok po kroku.
 
-Ścieżka dochodu NIE ma gotowych „+8% / +15% co 3 lata”: buduje się ją z obecnej pensji (albo kwoty z oferty)
-i awansów, których termin i kwotę osoba potwierdza (wartości startowe: mediana widełek zawodu z WebSearch).
-Odpowiedź „nie wiem” = ostrożnie: bez awansów, realny wzrost 1% rocznie do 50 lat, większa niepewność w MC.
+Ścieżka dochodu NIE ma gotowych „+8% / +15% co 3 lata”. Buduje się ją z obecnej pensji (albo kwoty z oferty)
+i awansów liczonych domyślnie Z RYNKU dla zawodu: Claude szuka (WebSearch) typowych poziomów, pensji i stażu
+na poziomie (raporty płacowe, GUS, ogłoszenia, relacje ludzi na forach) i zapisuje je w odpowiedziach jako
+`k_rynek` / `g_rynek` = {"zrodla": "...", "poziomy": [{"nazwa", "lata", "brutto", "zrodlo"}]}. Kwoty i tempo są
+obniżane wg typu źródła (dochody.KOREKTA_ZRODLA, ROZCIAGNIECIE_TERMINOW), bo ludzie chwalą się szybkimi awansami.
+Osoba nie musi niczego potwierdzać; może zamiast tego podać własne terminy i kwoty albo wybrać „bez awansów”.
 
 Użycie (z katalogu scripts/):
   python3 wywiad.py karty [--odpowiedzi odp.json]
@@ -31,7 +34,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from dochody import (netto_uop, emerytura_zus, szacuj_kapital_zus, sciezka_awansow,       # noqa: E402
+from dochody import (netto_uop, emerytura_zus, szacuj_kapital_zus, sciezka_awansow, sciezka_z_rynku,       # noqa: E402
                      netto_ze_sciezki, sciezka_b2b, zasilek_macierzynski, MIN_WYNAGRODZENIE)
 from fire_pl_engine import __version__ as WERSJA                                                # noqa: E402
 
@@ -56,8 +59,7 @@ _TEKSTY = {
     'brutto': ('Twoja pensja brutto/mies. - dziś albo z oferty; na działalności przychód (przy nauce: na starcie pracy)?',
                'Pensja partnera brutto/mies. - dziś albo z oferty; na działalności przychód (przy nauce: na starcie)?'),
     'start': ('W którym roku zaczynasz pracę zarobkową?', 'W którym roku partner zaczyna pracę zarobkową?'),
-    'awanse': ('Czy znasz terminy i kwoty swoich awansów (ocena własna + widełki zawodu)?',
-               'Czy znane są terminy i kwoty awansów partnera?'),
+    'awanse': ('Jak liczyć Twoje awanse i podwyżki?', 'Jak liczyć awanse i podwyżki partnera?'),
 }
 
 
@@ -96,19 +98,20 @@ def _osoba(p, kto, karta_praca, karta_sciezka):
            MIN_WYNAGRODZENIE[2027], gdy={**para, f'{p}_staz': ['platny']}, tryb='dokladny',
            min=0, max=20000, step=50, jednostka='zł/mies.'),
         _q(f'{p}_awanse', karta_sciezka, 'Awanse', 'wybor',
-           z('awanse'), 'nie_wiem', gdy=para,
-           opcje=[_o('znam', 'Znam', 'termin i kwota pewne'), _o('mniej_wiecej', 'Mniej więcej', 'termin może się przesunąć'),
-                  _o('nie_wiem', 'Nie wiem', 'licz ostrożnie: bez awansów')]),
+           z('awanse'), 'rynek', gdy=para,
+           opcje=[_o('rynek', 'Z danych rynku', 'typowa ścieżka w zawodzie, obniżona o przechwałki'),
+                  _o('wlasne', 'Podam swoje', 'terminy i kwoty awansów'),
+                  _o('bez', 'Bez awansów', 'najostrożniej: tylko +1% realnie rocznie')]),
         _q(f'{p}_awans1_lata', karta_sciezka, 'Za ile lat', 'liczba', 'Za ile lat od startu kolejny poziom (awans)?', 3,
-           gdy={**para, f'{p}_awanse': ['znam', 'mniej_wiecej']}, min=1, max=12, step=1, jednostka='lat'),
+           gdy={**para, f'{p}_awanse': ['wlasne', 'znam', 'mniej_wiecej']}, min=1, max=12, step=1, jednostka='lat'),
         _q(f'{p}_awans1_brutto', karta_sciezka, 'Po awansie', 'liczba',
            'Pensja po tym awansie brutto/mies. (mediana widełek, nie górna granica ogłoszeń)?', 7500,
-           gdy={**para, f'{p}_awanse': ['znam', 'mniej_wiecej']}, min=0, max=80000, step=250, jednostka='zł/mies.',
+           gdy={**para, f'{p}_awanse': ['wlasne', 'znam', 'mniej_wiecej']}, min=0, max=80000, step=250, jednostka='zł/mies.',
            domyslna_z=(f'{p}_brutto', 1.2)),
         _q(f'{p}_awans2_lata', karta_sciezka, 'Drugi awans', 'liczba', 'Za ile lat po nim kolejny poziom (0 = brak)?', 0,
-           gdy={**para, f'{p}_awanse': ['znam', 'mniej_wiecej']}, tryb='dokladny', min=0, max=15, step=1, jednostka='lat'),
+           gdy={**para, f'{p}_awanse': ['wlasne', 'znam', 'mniej_wiecej']}, tryb='dokladny', min=0, max=15, step=1, jednostka='lat'),
         _q(f'{p}_awans2_brutto', karta_sciezka, 'Po 2. awansie', 'liczba', 'Pensja po drugim awansie brutto/mies.?', 9000,
-           gdy={**para, f'{p}_awanse': ['znam', 'mniej_wiecej']}, tryb='dokladny', min=0, max=100000, step=250,
+           gdy={**para, f'{p}_awanse': ['wlasne', 'znam', 'mniej_wiecej']}, tryb='dokladny', min=0, max=100000, step=250,
            jednostka='zł/mies.', domyslna_z=(f'{p}_brutto', 1.45)),
         _q(f'{p}_zmiana', karta_sciezka, 'Zmiana', 'wybor', 'Czy planowana jest zmiana etatu na działalność?', 'nie',
            gdy={**para, f'{p}_forma': ['uop', 'zlecenie']}, tryb='dokladny',
@@ -174,20 +177,33 @@ PYTANIA = [
               _o('mieszkanie_dom', 'Najpierw mieszkanie, potem dom')]),
     _q('rok_zakupu', 'Potem', 'Kiedy', 'liczba', 'W którym roku pierwszy zakup?', ROK + 3,
        gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, min=ROK, max=ROK + 20, step=1),
+    _q('cena_sposob', 'Zakup', 'Cena', 'wybor', 'Co wiesz o cenie mieszkania lub domu?', 'm2',
+       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']},
+       opcje=[_o('m2', 'Metraż i cenę za m²'), _o('pokoje', 'Liczbę pokoi i cenę za m²', 'metraż przyjmę typowy'),
+              _o('kwota', 'Cenę całkowitą', 'z parkingiem i dodatkami')]),
     _q('metraz', 'Zakup', 'Metraż', 'liczba', 'Metraż mieszkania lub domu?', 50,
-       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, min=20, max=250, step=1, jednostka='m²'),
+       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['m2']},
+       min=20, max=250, step=1, jednostka='m²'),
     _q('pokoje', 'Zakup', 'Pokoje', 'liczba', 'Ile pokoi (przy dzieciach zwykle liczba dzieci + 1)?', 3,
-       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, min=1, max=7, step=1),
+       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['pokoje']}, min=1, max=7, step=1),
     _q('cena_m2', 'Zakup', 'Cena m²', 'liczba', 'Cena za m² w wybranej lokalizacji (dzisiejsza; średnia z ogłoszeń/raportów)?',
-       11000, gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, min=3000, max=35000, step=100, jednostka='zł/m²'),
+       11000, gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['m2', 'pokoje']},
+       min=3000, max=35000, step=100, jednostka='zł/m²'),
+    _q('cena_calkowita', 'Zakup', 'Cena', 'liczba', 'Cena całkowita w dzisiejszych cenach (z parkingiem, komórką, dodatkami)?',
+       650000, gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['kwota']},
+       min=100000, max=5000000, step=10000, jednostka='zł'),
     _q('pomoc_rodziny', 'Zakup', 'Pomoc', 'liczba', 'Pomoc rodziny przy wkładzie (darowizna)?', 0,
        gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, min=0, max=500000, step=5000, jednostka='zł'),
     _q('wykonczenie_m2', 'Zakup - szczegóły', 'Wykończenie', 'liczba',
        'Wykończenie za m² (2026: ok. 1 000-2 500 zł, pod klucz 1 800-3 500 zł)?', 1800,
-       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom']}, tryb='dokladny', min=0, max=5000, step=100,
-       jednostka='zł/m²'),
+       gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['m2', 'pokoje']}, tryb='dokladny',
+       min=0, max=5000, step=100, jednostka='zł/m²'),
+    _q('wykonczenie_zl', 'Zakup - szczegóły', 'Wykończenie', 'liczba', 'Wykończenie i wyposażenie razem (0 = pod klucz w cenie)?',
+       100000, gdy={'plan_zakupu': ['mieszkanie', 'dom', 'mieszkanie_dom'], 'cena_sposob': ['kwota']}, tryb='dokladny',
+       min=0, max=1000000, step=5000, jednostka='zł', domyslna_z=('cena_calkowita', 0.16)),
     _q('parking', 'Zakup - szczegóły', 'Parking', 'liczba', 'Miejsce parkingowe / komórka (0 = bez)?', 0,
-       gdy={'plan_zakupu': ['mieszkanie', 'mieszkanie_dom']}, tryb='dokladny', min=0, max=200000, step=5000, jednostka='zł'),
+       gdy={'plan_zakupu': ['mieszkanie', 'mieszkanie_dom'], 'cena_sposob': ['m2', 'pokoje']}, tryb='dokladny',
+       min=0, max=200000, step=5000, jednostka='zł'),
     _q('cena_domu', 'Zakup - szczegóły', 'Cena domu', 'liczba', 'Cena domu (drugi zakup), dzisiejsze ceny?', 1200000,
        gdy={'plan_zakupu': ['mieszkanie_dom']}, min=300000, max=5000000, step=10000, jednostka='zł'),
     _q('rok_domu', 'Zakup - szczegóły', 'Rok domu', 'liczba', 'W którym roku dom?', ROK + 12,
@@ -558,6 +574,7 @@ def _osoba_dochod(Z, p, rok_ur, start):
     etap = g(f'{p}_etap'); forma = g(f'{p}_forma'); brutto = float(g(f'{p}_brutto'))
     podatek = g(f'{p}_podatek') if forma == 'dzialalnosc' else None
     aw = g(f'{p}_awanse')
+    aw = {'nie_wiem': 'rynek'}.get(aw, aw)          # odpowiedzi z v10/v11-beta
     if etap == 'praca':
         s0 = _mi(start, 1)
     else:
@@ -575,16 +592,31 @@ def _osoba_dochod(Z, p, rok_ur, start):
             inc[(y_, m_)] = 0
         s0 += n
     y0, m0 = _ym(s0)
-    kroki = []
-    if aw in ('znam', 'mniej_wiecej'):
+    kroki, rynek_opis = [], []
+    kto = 'Twoja' if p == 'k' else 'Partnera'
+    if aw == 'rynek':
+        dane = Z.odp.get(f'{p}_rynek') or {}
+        if dane.get('poziomy'):
+            sr = sciezka_z_rynku(brutto, dane['poziomy'])
+            kroki, rynek_opis = sr['kroki'], sr['opis']
+            realny = 0.005
+            Z.zal_(f"{kto} ścieżka z rynku ({g(f'{p}_zawod') or 'zawód'}): poziom dziś {sr['poziom_teraz']}; "
+                   + ('; '.join(rynek_opis) or 'brak wyższego poziomu w danych')
+                   + "; kwoty obniżone wg źródła (fora -20%, ankiety -15%, ogłoszenia -10%), terminy wydłużone "
+                   "(fora x1,4, ankiety x1,3, ogłoszenia x1,2), między awansami +0,5% realnie rocznie do 50 lat"
+                   + (f" [źródła: {dane['zrodla']}]" if dane.get('zrodla') else ''), f'inc{p.upper()}', f'{p}_awanse')
+        else:
+            aw = 'bez'
+            Z.ostrz.append(f"Brak danych rynku dla zawodu ({kto.lower()} ścieżka): wyszukaj typowe poziomy, pensje i "
+                           f"staż (WebSearch) i dopisz `{p}_rynek` do odpowiedzi - do tego czasu liczę bez awansów")
+    if aw in ('wlasne', 'znam', 'mniej_wiecej'):
         kroki.append((int(g(f'{p}_awans1_lata')), float(g(f'{p}_awans1_brutto'))))
         l2 = int(g(f'{p}_awans2_lata')) if g('tryb') == 'dokladny' else 0
         if l2 > 0: kroki.append((l2, float(g(f'{p}_awans2_brutto'))))
         realny = 0.0
-    else:
+    elif aw == 'bez':
         realny = 0.01
-        Z.zal_(f"{'Twoja' if p == 'k' else 'Partnera'} pensja bez awansów, realnie +1% rocznie do 50 lat "
-               "(odpowiedź „nie wiem” - ostrożnie)", f'inc{p.upper()}', f'{p}_awanse')
+        Z.zal_(f"{kto} pensja bez awansów, realnie +1% rocznie do 50 lat (ostrożnie)", f'inc{p.upper()}', f'{p}_awanse')
     sc = sciezka_awansow(y0, brutto, kroki, realny_wzrost=realny, do_roku=min(rok_ur + 50, y0 + 40))
     BR = dict(sc['brutto'])
     skoki = sc['skoki']
@@ -616,15 +648,20 @@ def _osoba_dochod(Z, p, rok_ur, start):
             formy_zus[zm_rok] = 'dzialalnosc'; BR = {**BRx, zm_rok: prz}
     for y, b in BR.items(): brutto_zus[y] = b
     MC = {}
-    if aw == 'mniej_wiecej': MC = dict(awans_opoznienie={0: 0.5, 12: 0.3, 24: 0.2}, dochod_sd=0.10)
-    elif aw == 'nie_wiem': MC = dict(dochod_sd=0.15)
+    if aw in ('mniej_wiecej', 'wlasne'): MC = dict(awans_opoznienie={0: 0.5, 12: 0.3, 24: 0.2}, dochod_sd=0.10)
+    elif aw == 'rynek': MC = dict(awans_opoznienie={0: 0.4, 12: 0.35, 24: 0.25}, dochod_sd=0.10)
+    elif aw == 'bez': MC = dict(dochod_sd=0.10)
     else: MC = dict(dochod_sd=0.05)
     opis = (f"start {m0:02d}.{y0}, {_zl(brutto)} zł brutto/mies. ({forma}{' ' + podatek if podatek else ''})"
             + (f"; w nauce {_zl(wsp)} zł/mies." if wsp else '')
-            + ''.join(f"; awans po {l} l. do {_zl(b)} zł" for l, b in kroki)
+            + (''.join(f"; {o}" for o in rynek_opis) if rynek_opis else
+               ''.join(f"; awans po {l} l. do {_zl(b)} zł" for l, b in kroki))
+            + ('; awanse z rynku' if aw == 'rynek' else '; bez awansów' if aw == 'bez' else '')
             + (f"; od {zm_rok} r. działalność" if zm_rok else ''))
+    # skoki z własnych deklaracji wymagają potwierdzenia; z rynku są już skorygowane - tylko informacja
+    potw = aw in ('wlasne', 'mniej_wiecej')
     return dict(inc=inc, pit=pit, tax=tax, BR=brutto_zus, formy=formy_zus, start=s0, MC=MC, skoki=skoki,
-                aw=aw, opis=opis, forma=forma, podatek=podatek, zm_rok=zm_rok)
+                potw=potw, aw=aw, opis=opis, forma=forma, podatek=podatek, zm_rok=zm_rok)
 
 
 def _zasilek(os_, rok):
@@ -643,14 +680,53 @@ def _zasilek(os_, rok):
     return z['netto'], f'działalność; etap ZUS: {etap}'
 
 
+# typowy metraż wg liczby pokoi [założenie: przeciętne mieszkania w ofertach dużych miast]
+METRAZ_POKOJE = {1: 32, 2: 46, 3: 60, 4: 75, 5: 90, 6: 105, 7: 120}
+CENA_M2_ODNIESIENIA = 11000   # do szacunku metrażu, gdy osoba zna tylko cenę całkowitą [założenie]
+
+
+def _mieszkanie(Z, plan):
+    """Cena, metraż, pokoje i wykończenie z tego, co osoba wie: metraż x cena za m², pokoje x cena za m²
+    albo cena całkowita. Brakujące wielkości są szacowane i trafiają do założeń (raz)."""
+    g = Z.g; sp = g('cena_sposob'); jest = getattr(Z, '_mieszk', None)
+    if jest: return jest
+    park = float(g('parking')) if (plan != 'dom' and sp != 'kwota') else 0.0
+    if sp == 'kwota':
+        cena = float(g('cena_calkowita')); m2 = round(cena / CENA_M2_ODNIESIENIA)
+        cm2 = cena / m2; pok = max(k for k, v in METRAZ_POKOJE.items() if v <= max(m2, 32))
+        reno = float(g('wykonczenie_zl'))
+        Z.zal_(f'Metraż ok. {m2} m² i {pok} pok. oszacowane z ceny ({_zl(CENA_M2_ODNIESIENIA)} zł/m²) - tylko do '
+               'czynszu i wariantu +1 pokój', 'flat_fees', 'cena_sposob')
+        opis = f'cena całkowita {_zl(cena)} zł'
+    else:
+        cm2 = float(g('cena_m2'))
+        if sp == 'pokoje':
+            pok = int(g('pokoje')); m2 = METRAZ_POKOJE.get(pok, 60)
+            Z.zal_(f'{pok} pok. = ok. {m2} m² (typowy metraż)', 'flat_price', 'cena_sposob')
+        else:
+            m2 = float(g('metraz')); pok = max(k for k, v in METRAZ_POKOJE.items() if v <= max(m2, 32))
+        reno = m2 * float(g('wykonczenie_m2'))
+        cena = m2 * cm2 + park
+        opis = f'{m2:.0f} m² x {_zl(cm2)} zł/m²' + (f' + parking {_zl(park)} zł' if park else '')
+    Z._mieszk = dict(m2=float(m2), pok=pok, cm2=cm2, cena=cena, park=park, reno=reno, opis=opis)
+    return Z._mieszk
+
+
+def _etykieta(os_, rynek):
+    if os_['aw'] == 'znam': return f"[dane: wywiad] {os_['opis']}"
+    if os_['aw'] == 'rynek':
+        return f"[źródło: rynek zawodu, po korekcie; {(rynek or {}).get('zrodla', 'WebSearch')}] {os_['opis']}"
+    return f"[szacunek: wywiad] {os_['opis']}"
+
+
 def _buduj(odp, start=ROK):
     Z = _Zbior(dict(odp)); g = Z.g; zr = Z.zr
     tryb = g('tryb'); rok_ur = int(g('rok_urodzenia')); plec = g('plec'); gosp = g('gospodarstwo')
     para = gosp in ('para', 'rodzina'); wiek_em = 60 if plec == 'K' else 65
     K = _osoba_dochod(Z, 'k', rok_ur, start)
-    zr.update(incK=f"[dane: wywiad] {K['opis']}" if K['aw'] == 'znam' else f"[szacunek: wywiad] {K['opis']}",
+    zr.update(incK=_etykieta(K, Z.odp.get('k_rynek')),
               taxK='[dane: wywiad]', pitK='[szacunek: dochody.netto_ze_sciezki]')
-    if K['skoki'] and K['aw'] != 'znam':
+    if K['skoki'] and K['potw']:
         Z.ostrz.append(f"Skok dochodu do potwierdzenia: {', '.join(f'{y} r. +{r:.0%} rocznie' for y, r in K['skoki'])} "
                        "(wzrost realny > 15% rocznie)")
     # emerytura K
@@ -714,11 +790,11 @@ def _buduj(odp, start=ROK):
         BAZA.update(partner_birth=(int(g('g_rok_urodzenia')), 6), partner_start=(J, 1), partner_follows=True,
                     incG=G['inc'], pitG=G['pit'], taxG=G['tax'], pensG=round(zus_g['netto']),
                     pensG_age=60 if plec_g == 'K' else 65)
-        zr.update(incG=f"[dane: wywiad] {G['opis']}" if G['aw'] == 'znam' else f"[szacunek: wywiad] {G['opis']}",
+        zr.update(incG=_etykieta(G, Z.odp.get('g_rynek')),
                   pensG='[szacunek: dochody.emerytura_zus ze ścieżki partnera, bez kapitału startowego]')
         Z.zal_(f'Emerytura partnera z ZUS ze ścieżki dochodu, bez dotychczasowego kapitału (płeć przyjęta: {plec_g})',
                'pensG')
-        if G['skoki'] and G['aw'] != 'znam':
+        if G['skoki'] and G['potw']:
             Z.ostrz.append(f"Skok dochodu partnera do potwierdzenia: "
                            f"{', '.join(f'{y} r. +{r:.0%} rocznie' for y, r in G['skoki'])}")
         if J > start:
@@ -742,9 +818,9 @@ def _buduj(odp, start=ROK):
     cele = g('cele'); plan = g('plan_zakupu') if 'mieszkanie' in cele else 'nie'
     births = _dzieci(g('dzieci')) if gosp == 'rodzina' else ()
     if plan != 'nie':
-        rz = int(g('rok_zakupu')); m2 = float(g('metraz')); pok = int(g('pokoje')); cm2 = float(g('cena_m2'))
-        wyk = float(g('wykonczenie_m2')); park = float(g('parking')) if plan != 'dom' else 0.0
-        cena = m2 * cm2 + park; pomoc = float(g('pomoc_rodziny'))
+        rz = int(g('rok_zakupu')); pomoc = float(g('pomoc_rodziny'))
+        M = _mieszkanie(Z, plan)
+        m2, pok, cm2, cena, park, reno = M['m2'], M['pok'], M['cm2'], M['cena'], M['park'], M['reno']
         if births and pok < len(births) + 1:
             Z.ostrz.append(f'{pok} pokoje przy {len(births)} dzieciach - zwykle potrzeba {len(births) + 1}; '
                            'wariant „mieszkanie +1 pokój” w tornado')
@@ -755,11 +831,11 @@ def _buduj(odp, start=ROK):
         if plan in ('mieszkanie', 'mieszkanie_dom'):
             BAZA.update(buy_flat=True, flat_buy=(rz, 6), flat_price=round(cena), flat_price_year=start,
                         flat_loan=round(0.8 * cena), flat_cash_need=round(0.23 * cena), flat_aid=round(pomoc),
-                        flat_rate=0.065, flat_years=30, flat_fees=round(10 * m2 + 450), flat_reno=round(m2 * wyk),
+                        flat_rate=0.065, flat_years=30, flat_fees=round(10 * m2 + 450), flat_reno=round(reno),
                         flat_reno_months=12, init_F=round(reszta),
                         flat_fund_share=0.7 if 'wiecej_ikze' in g('opcje') else 1.0)
-            zr.update(flat_price=f'[dane: wywiad] {m2:.0f} m² x {_zl(cm2)} zł/m² + parking {_zl(park)} zł (ceny {start})',
-                      flat_reno=f'[dane: wywiad] wykończenie {_zl(wyk)} zł/m²',
+            zr.update(flat_price=f"[dane: wywiad] {M['opis']} (ceny {start})",
+                      flat_reno=f"[dane: wywiad] wykończenie {_zl(reno)} zł",
                       flat_rate='[założenie] 6,5%', flat_loan='[założenie] 80% ceny', flat_fees='[założenie]')
         else:
             BAZA.update(buy_flat=False, init_F=round(reszta))
@@ -843,8 +919,8 @@ def _buduj(odp, start=ROK):
              'realistyczny': 'ścieżka z wywiadu: ' + K['opis'] + (f" | partner: {G['opis']}" if para else '') +
                              ', zwrot 4% realnie',
              'ambitny': 'ścieżka z wywiadu o 10% wyżej, zwrot 5% realnie'}
-    if K['aw'] == 'nie_wiem' and (not para or G['aw'] == 'nie_wiem'):
-        OPISY['realistyczny'] += ' (osoba nie zna swojej płacy - ścieżka ostrożna bez awansów)'
+    if K['aw'] == 'bez' and (not para or G['aw'] == 'bez'):
+        OPISY['realistyczny'] += ' (bez awansów - ścieżka najostrożniejsza)'
     WAR = {'zwrot_3': dict(ret=0.03), 'zwrot_5': dict(ret=0.05), 'wydatki_-30%': dict(spend_mult=0.7),
            'wydatki_+30%': dict(spend_mult=1.3), 'podroze_+30%': dict(trav={k: v * 1.3 for k, v in BAZA['trav'].items()}),
            'zdrowie_+2%': dict(health_creep_ages=((0, 0.02),)), 'bez_spadku_wydatkow': dict(decline_age=None),
@@ -853,10 +929,11 @@ def _buduj(odp, start=ROK):
     if BAZA.get('buy_house'): WAR['bez_domu'] = dict(buy_house=False)
     if BAZA.get('buy_flat'):
         WAR['najem_zamiast_zakupu'] = dict(buy_flat=False)
-        m2 = float(g('metraz')); cm2 = float(g('cena_m2'))
-        c2 = BAZA['flat_price'] + 12 * cm2
+        M = _mieszkanie(Z, plan)
+        c2 = BAZA['flat_price'] + 12 * M['cm2']
         WAR['mieszkanie_+1_pokoj'] = dict(flat_price=round(c2), flat_loan=round(0.8 * c2), flat_cash_need=round(0.23 * c2),
-                                          flat_fees=round(10 * (m2 + 12) + 450), flat_reno=round((m2 + 12) * float(g('wykonczenie_m2'))))
+                                          flat_fees=round(10 * (M['m2'] + 12) + 450),
+                                          flat_reno=round(M['reno'] * (M['m2'] + 12) / M['m2']))
     ZYCIE = {}
     opcje = g('opcje')
     if 'utrata_pracy' in opcje:
@@ -869,8 +946,8 @@ def _buduj(odp, start=ROK):
         ZYCIE['ceny_nieruchomosci_3%'] = dict(prop_growth=0.03)
     if Z.ostrz:
         for o in Z.ostrz: Z.zal.append(dict(pytanie=None, param=None, tekst='UWAGA: ' + o, zrodlo='kontrola wywiadu'))
-    SKOKI = [dict(kto='K', rok=y, wzrost=r) for y, r in K['skoki'] if K['aw'] != 'znam']
-    if para: SKOKI += [dict(kto='G', rok=y, wzrost=r) for y, r in G['skoki'] if G['aw'] != 'znam']
+    SKOKI = [dict(kto='K', rok=y, wzrost=r) for y, r in K['skoki'] if K['potw']]
+    if para: SKOKI += [dict(kto='G', rok=y, wzrost=r) for y, r in G['skoki'] if G['potw']]
     return dict(BAZA=BAZA, PROG=PROG, MC=MC, SCENARIUSZE=SCEN, OPISY_SCENARIUSZY=OPISY, WARIANTY=WAR, ZYCIE=ZYCIE,
                 ZRODLA=zr, ZALOZENIA=Z.zal, SKOKI=SKOKI, BRUTTO={'K': K['BR'], **({'G': G['BR']} if para else {})})
 

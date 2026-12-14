@@ -5,6 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
+import dochody as d  # noqa: E402
 from dochody import (netto_uop, netto_b2b, zdrowotna_ryczalt, netto_z_poziomu, sciezka_netto,
                      rozklad_sciezek, POZIOMY, ULGA_MLODYCH_LIMIT, _pit_skala,
                      netto_zlecenie, netto_nierejestrowana, limit_nierejestrowana,
@@ -228,6 +229,22 @@ def test_v11_sciezka_awansow_bez_skokow():
     assert pit[2029] == 0.12                    # ponad limit ulgi: krańcowa 12%
     assert pit[2032] == 0.32                    # bez ulgi, podstawa > 120 tys. zł
     assert inc[2027] > round(netto_uop(7000)['netto'])
+
+
+def test_v11_sciezka_z_rynku_obniza_przechwalki():
+    """Relacje z forów: kwoty -20%, terminy x1,4; poziomy poniżej obecnej pensji pomijane."""
+    P = [dict(nazwa='junior', lata=0, brutto=9000, zrodlo='forum'),
+         dict(nazwa='mid', lata=2, brutto=16000, zrodlo='forum'),
+         dict(nazwa='senior', lata=6, brutto=25000, zrodlo='mediana')]
+    r = d.sciezka_z_rynku(8000, P)
+    assert r['poziom_teraz'] == 'junior'
+    assert r['kroki'][0] == (3, 12800)                     # 2 l. x 1,4 = 2,8 -> 3; 16 000 x 0,8
+    assert r['kroki'][1] == (4, 25000)                     # mediana bez korekty kwoty; 6 x 1,1 = 6,6 -> 4 l. po mid
+    assert d.sciezka_z_rynku(26000, P)['kroki'] == []       # już powyżej wszystkich poziomów
+    try:
+        d.sciezka_z_rynku(8000, [dict(nazwa='x', lata=1, brutto=1, zrodlo='plotka')]); assert False
+    except ValueError:
+        pass
 
 
 if __name__ == '__main__':

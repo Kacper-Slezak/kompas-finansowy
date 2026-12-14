@@ -290,7 +290,11 @@ WIDELKI = {
 }
 # Typ zrodla widelek (v11). Ogloszenia i benchmarki portali pokazuja zwykle stawki ofert (czesto gorne),
 # a nie mediane wyplat - domyslnie mnozy sie je przez 0,9 [zalozenie, do sprawdzenia z GUS / raportem placowym].
-KOREKTA_ZRODLA = {'mediana': 1.0, 'gus': 1.0, 'umowa': 1.0, 'ogloszenia': 0.9, 'deklaracja': 0.85}
+KOREKTA_ZRODLA = {'mediana': 1.0, 'gus': 1.0, 'umowa': 1.0, 'ogloszenia': 0.9, 'deklaracja': 0.85, 'forum': 0.8}
+# Tempo awansow z relacji ludzi (fora, Reddit, wpisy, ankiety portali) jest zawyzone: chwala sie ci, ktorym
+# poszlo szybko (efekt przezycia). Lata do kolejnego poziomu mnozy sie przez ponizszy wspolczynnik
+# [zalozenie: ostroznie, do zmiany, gdy sa dane z raportu placowego o stazu na poziomie].
+ROZCIAGNIECIE_TERMINOW = {'mediana': 1.1, 'gus': 1.1, 'umowa': 1.0, 'ogloszenia': 1.2, 'deklaracja': 1.3, 'forum': 1.4}
 # GUS: prognozowane przecietne wynagrodzenie 2027 10 033 zl brutto - punkt odniesienia dla kazdego
 # zawodu, gdy brak lepszych danych (mediana jest nizsza od sredniej o ok. 15-20%).
 WIDELKI_UOP_BRUTTO = WIDELKI['it_devops']['uop']       # zgodnosc wstecz (v9.x)
@@ -366,6 +370,44 @@ def sciezka_awansow(start_rok, brutto_teraz, kroki=(), realny_wzrost=0.0, do_rok
     if realny_wzrost and do_roku:
         for k in range(y + 1, do_roku + 1): out[k] = round(b * (1 + realny_wzrost) ** (k - y))
     return dict(brutto=out, skoki=skoki)
+
+
+def sciezka_z_rynku(brutto_teraz, poziomy, staz_lat=None):
+    """Kroki awansu z danych rynku dla zawodu, po korekcie na chwalenie sie (v11).
+
+    poziomy - lista slownikow z WebSearch, od najnizszego poziomu:
+              {'nazwa': 'mid', 'lata': 3, 'brutto': 20000, 'zrodlo': 'forum'}
+              lata   - typowy staz pracy (lata od startu kariery), od ktorego ludzie podaja ten poziom
+              brutto - typowa pensja na poziomie (mediana albo srodek widelek), brutto/mies.
+              zrodlo - 'mediana' / 'gus' (raport placowy), 'ogloszenia', 'deklaracja' (ankiety), 'forum'
+    staz_lat - lata pracy osoby dzis; None = poziom ustalany z obecnej pensji
+    Kwoty * KOREKTA_ZRODLA, lata * ROZCIAGNIECIE_TERMINOW. Zwraca dict(kroki=[(lat, brutto)], opis=[...],
+    poziom_teraz=nazwa); kroki wchodza do sciezka_awansow()."""
+    if not poziomy:
+        return dict(kroki=[], opis=[], poziom_teraz=None)
+    pz = []
+    for p in poziomy:
+        zr = p.get('zrodlo', 'forum')
+        if zr not in KOREKTA_ZRODLA: raise ValueError(f"nieznane zrodlo '{zr}' ({', '.join(KOREKTA_ZRODLA)})")
+        pz.append(dict(nazwa=p.get('nazwa', '?'), lata=float(p['lata']) * ROZCIAGNIECIE_TERMINOW[zr],
+                       brutto=float(p['brutto']) * KOREKTA_ZRODLA[zr], zrodlo=zr))
+    pz.sort(key=lambda p: p['lata'])
+    if staz_lat is not None:
+        teraz = max([i for i, p in enumerate(pz) if p['lata'] <= staz_lat * ROZCIAGNIECIE_TERMINOW[pz[0]['zrodlo']]]
+                    or [0])
+        t0 = float(staz_lat) * ROZCIAGNIECIE_TERMINOW[pz[0]['zrodlo']]
+    else:
+        teraz = max([i for i, p in enumerate(pz) if p['brutto'] <= brutto_teraz * 1.05] or [0])
+        t0 = pz[teraz]['lata']
+    kroki, opis, b, t = [], [], float(brutto_teraz), t0
+    for p in pz[teraz + 1:]:
+        if p['brutto'] <= b * 1.02:      # poziom nie daje podwyzki wzgledem obecnej pensji - pomin
+            continue
+        lat = max(1, round(p['lata'] - t))
+        kroki.append((lat, round(p['brutto'])))
+        opis.append(f"{p['nazwa']} po {lat} l. ({round(p['brutto']):,} zł; źródło: {p['zrodlo']})".replace(',', ' '))
+        b, t = p['brutto'], t + lat
+    return dict(kroki=kroki, opis=opis, poziom_teraz=pz[teraz]['nazwa'])
 
 
 def netto_ze_sciezki(brutto, forma='uop', rok_urodzenia=None, koszty_mies=0.0, etap_zus='duzy'):

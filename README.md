@@ -49,7 +49,7 @@ etatu przy 15 000 zł brutto? Dopytaj tylko o potrzebne dane.
 
 - **Główny wniosek z warunkiem**, np. „koniec pracy w wieku 58 lat, jeśli awans przyjdzie do 2030 r.”.
 - **Trzy scenariusze** (ostrożny, realistyczny, ambitny) z opisem, co każdy zakłada, i z Monte Carlo: rozkład wieku odejścia, szansa, że pieniędzy wystarczy, ryzyko długu i w jakim wieku.
-- **Ścieżkę dochodu bez fantazji**: awanse tylko z terminem i kwotą, które potwierdzasz; skok pensji ponad 15% rocznie bez potwierdzenia zatrzymuje liczenie.
+- **Ścieżkę dochodu bez fantazji**: awanse z danych rynku dla Twojego zawodu, z kwotami i tempem obniżonymi o przechwałki z forów i ogłoszeń; możesz też podać własne. Twój skok pensji ponad 15% rocznie bez potwierdzenia zatrzymuje liczenie.
 - **Koszty w fazach życia** (start, małe dzieci, szkoła, po dzieciach, emerytura, starość) i test wkładu przy zakupie mieszkania.
 - **Majątek z rozbiciem** na oszczędności i nieruchomość – „3 mln zł” z domem to nie to samo co 3 mln zł na koncie.
 - **Tabelę progów ryzyka** – sam wybierasz, ile ryzyka akceptujesz, i widzisz, ile lat pracy to kosztuje.
@@ -72,7 +72,7 @@ kompas-finansowy/
   scripts/            silnik symulacji (v11.0), dochody i ZUS, wywiad z suwakami, analizy, wykresy
   references/         przepisy (stan na 12.2026), opis silnika, checklista, wzór notatki
   przyklady/          dwa syntetyczne profile-wzory
-  tests/              107 testów + 8 niezależnych weryfikacji wzorów, scenariusz testowy 01
+  tests/              110 testów + 8 niezależnych weryfikacji wzorów, scenariusz testowy 01
 kompas-finansowy.zip    ten sam folder spakowany do wgrania w Claude
 ```
 

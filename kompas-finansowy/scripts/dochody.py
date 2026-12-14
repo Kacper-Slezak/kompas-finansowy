@@ -34,6 +34,23 @@ PRZEC_WYNAGR = {2026: 8673.0, 2027: 10033.0}   # prognozowane, do limitow IKE/IK
 RYCZALT_ZDROW_MNOZNIK = ((60000, 0.60), (300000, 1.00), (float('inf'), 1.80))
 # ZUS spoleczny dla dzialalnosci (duzy ZUS, z chorobowym), orientacyjnie 2026
 ZUS_DZIALALNOSC_2026 = 1773.0
+# Etapy ZUS dzialalnosci w 2027 r. (obwieszczenie z 3.11.2026; sprawdzone 2026-12-14: fakturownia.pl,
+# norman.finance, firmove.pl): ulga na start 6 pelnych miesiecy (bez skladek spolecznych, tylko zdrowotna),
+# potem preferencyjny ZUS 24 miesiace od podstawy 30% minimalnego (1 485 zl), potem duzy ZUS od 60%
+# prognozowanego przecietnego (6 019,80 zl). Maly ZUS Plus (od dochodu, do 36 mies.) - poza modelem.
+ZUS_ETAPY_2027 = {
+    'ulga_na_start': dict(z_chorobowym=0.0, bez_chorobowego=0.0, podstawa=0.0, miesiecy=6),
+    'preferencyjny': dict(z_chorobowym=469.85, bez_chorobowego=433.47, podstawa=1485.0, miesiecy=24),
+    'duzy': dict(z_chorobowym=2052.15, bez_chorobowego=1904.66, podstawa=6019.80, miesiecy=None),
+}
+ZDROW_MIN_2027 = 445.50          # minimalna skladka zdrowotna (skala, liniowy) od lutego 2027 (9% x 4 950 zl)
+ZDROW_LINIOWY = 0.049            # liniowy: 4,9% dochodu, nie mniej niz minimalna
+# Zasilek macierzynski (sprawdzone 2026-12-14: ifirma.pl, poradnikprzedsiebiorcy.pl): 81,5% podstawy przez caly
+# okres (wariant jednolity) albo 100% przez 6 mies. i 70% dalej; podstawa = przychod/podstawa skladek pomniejszona
+# o 13,71%. Na dzialalnosci tylko z dobrowolnym chorobowym; przy uldze na start albo bez chorobowego -
+# swiadczenie rodzicielskie 1 000 zl/mies. przez 52 tygodnie. Przyklad 2026: preferencyjny 1 013,97 zl,
+# duzy ZUS 3 974,85 zl (ebook ifirma.pl).
+SWIADCZENIE_RODZICIELSKIE = 1000.0
 # Umowa zlecenie: te same stawki skladek co etat, ale KUP to 20% przychodu po skladkach
 # spolecznych (a nie kwota ryczaltowa) i nie ma PPK. Uczen lub student do 26. roku zycia
 # jest zwolniony ze skladek ZUS w calosci - zostaje sam PIT (i ulga dla mlodych).
@@ -94,28 +111,43 @@ def zdrowotna_ryczalt(przychod_roczny, rok=2027):
     return 0.09 * RYCZALT_ZDROW_MNOZNIK[-1][1] * pw
 
 
-def netto_b2b(przychod_mies, forma='ryczalt12', koszty_mies=0.0, zus_spoleczny=ZUS_DZIALALNOSC_2026,
-              zdrowotna_mies=None, rok=2027):
-    """Netto z dzialalnosci. `forma`: 'ryczalt12', 'ryczalt8_5', 'liniowy', 'skala_b2b'.
+RYCZALT_STAWKI = {'ryczalt8_5': 0.085, 'ryczalt12': 0.12, 'ryczalt14': 0.14}
+
+
+def zus_dzialalnosc(etap='duzy', chorobowe=True):
+    """Miesieczne skladki spoleczne na dzialalnosci w 2027 r. wg etapu: 'ulga_na_start', 'preferencyjny',
+    'duzy'. `chorobowe` - dobrowolne; bez niego nie ma zasilku chorobowego ani macierzynskiego."""
+    if etap not in ZUS_ETAPY_2027:
+        raise ValueError(f"etap ZUS: {', '.join(ZUS_ETAPY_2027)}")
+    e = ZUS_ETAPY_2027[etap]
+    return e['z_chorobowym'] if chorobowe else e['bez_chorobowego']
+
+
+def netto_b2b(przychod_mies, forma='ryczalt12', koszty_mies=0.0, zus_spoleczny=None,
+              zdrowotna_mies=None, rok=2027, etap_zus='duzy', chorobowe=True):
+    """Netto z dzialalnosci. `forma`: 'ryczalt8_5', 'ryczalt12', 'ryczalt14' (uslugi medyczne, PKWiU 86),
+    'liniowy', 'skala_b2b'. Skladki spoleczne: jawnie `zus_spoleczny` albo z etapu ZUS (`etap_zus`:
+    'ulga_na_start' / 'preferencyjny' / 'duzy', kwoty 2027).
 
     Ryczalt: podatek od przychodu pomniejszonego o skladki spoleczne i o 50% zdrowotnej.
-    Liniowy/skala: podatek od dochodu (przychod - koszty - skladki spoleczne).
+    Liniowy/skala: podatek od dochodu (przychod - koszty - skladki spoleczne); zdrowotna 4,9% (liniowy)
+    albo 9% (skala) dochodu, nie mniej niz minimalna 445,50 zl (2027).
     """
     uwagi = []
     p = float(przychod_mies)
     roczny = p * 12
+    if zus_spoleczny is None:
+        zus_spoleczny = zus_dzialalnosc(etap_zus, chorobowe)
     if zdrowotna_mies is None:
         if forma.startswith('ryczalt'):
             zdrowotna_mies = zdrowotna_ryczalt(roczny, rok)
         else:
-            zdrowotna_mies = max(0.09 * (p - koszty_mies - zus_spoleczny), 0.09 * 0.75 * 4666)
+            st = ZDROW_LINIOWY if forma == 'liniowy' else 0.09
+            zdrowotna_mies = max(st * (p - koszty_mies - zus_spoleczny), ZDROW_MIN_2027)
         uwagi.append('skladka zdrowotna oszacowana z progow - stawki zmieniaja sie co rok, podaj jawnie')
-    if forma == 'ryczalt12':
+    if forma in RYCZALT_STAWKI:
         podstawa = max(0.0, p - zus_spoleczny - 0.5 * zdrowotna_mies)
-        podatek = 0.12 * podstawa
-    elif forma == 'ryczalt8_5':
-        podstawa = max(0.0, p - zus_spoleczny - 0.5 * zdrowotna_mies)
-        podatek = 0.085 * podstawa
+        podatek = RYCZALT_STAWKI[forma] * podstawa
     elif forma == 'liniowy':
         podstawa = max(0.0, p - koszty_mies - zus_spoleczny)
         podatek = 0.19 * podstawa
@@ -126,7 +158,60 @@ def netto_b2b(przychod_mies, forma='ryczalt12', koszty_mies=0.0, zus_spoleczny=Z
         raise ValueError(f"nieznana forma '{forma}'")
     netto = p - koszty_mies - zus_spoleczny - zdrowotna_mies - podatek
     return dict(przychod=p, zus=zus_spoleczny, zdrowotna=zdrowotna_mies, podatek=podatek,
-                koszty=koszty_mies, netto=netto, uwagi=uwagi)
+                koszty=koszty_mies, netto=netto, etap_zus=etap_zus, uwagi=uwagi)
+
+
+def sciezka_b2b(start, przychod, forma='ryczalt12', koszty_mies=0.0, ulga_na_start=True, preferencyjny=True,
+                chorobowe=True, do_roku=None):
+    """Netto z dzialalnosci {(rok, mies): netto} z etapami ZUS od dnia startu: ulga na start (6 mies.),
+    preferencyjny (24 mies.), duzy ZUS. `przychod` - {rok: przychod mies.} (wartosc do kolejnego klucza).
+    Wynik wklada sie do incK/incG; razem z nim taxK = {start: forma}."""
+    y0, m0 = start
+    i0 = y0 * 12 + m0 - 1
+    etapy = []
+    if ulga_na_start: etapy.append(('ulga_na_start', 6))
+    if preferencyjny: etapy.append(('preferencyjny', 24))
+    granice = [(i0, 'ulga_na_start' if ulga_na_start else ('preferencyjny' if preferencyjny else 'duzy'))]
+    k = i0
+    for i, (e, n) in enumerate(etapy):
+        k += n
+        nast = etapy[i + 1][0] if i + 1 < len(etapy) else 'duzy'
+        granice.append((k, nast))
+    klucze = sorted(przychod)
+    for y in klucze:
+        granice.append((max(i0, y * 12), None))
+    out = {}
+    for idx in sorted({g[0] for g in granice}):
+        etap = [e for (g, e) in granice if e and g <= idx][-1]
+        y = idx // 12
+        pr = next((przychod[k_] for k_ in reversed(klucze) if k_ <= y), przychod[klucze[0]])
+        out[(y, idx % 12 + 1)] = round(netto_b2b(pr, forma, koszty_mies, etap_zus=etap, chorobowe=chorobowe)['netto'])
+    if do_roku: out = {k_: v for k_, v in out.items() if k_[0] <= do_roku}
+    return out
+
+
+def zasilek_macierzynski(forma='uop', brutto=None, etap_zus='duzy', chorobowe=True, wariant='81.5'):
+    """Zasilek macierzynski netto zl/mies. (srednio przez 12 mies.) do parametru `maternity` silnika.
+
+    forma   - 'uop' (podstawa: brutto - 13,71%) albo 'dzialalnosc' (podstawa skladek z etapu ZUS)
+    wariant - '81.5' (81,5% przez caly rok) albo '100/70' (100% przez 6 mies., 70% przez kolejne 6)
+    Bez chorobowego albo na uldze na start: swiadczenie rodzicielskie 1 000 zl. PIT 12% z kwota
+    zmniejszajaca 300 zl/mies. (zasilek jako jedyny dochod - przyblizenie)."""
+    if forma == 'uop':
+        if brutto is None: raise ValueError('zasilek z etatu wymaga brutto')
+        podstawa = brutto * (1 - ZUS_PRAC)
+    else:
+        if not chorobowe or etap_zus == 'ulga_na_start':
+            return dict(netto=SWIADCZENIE_RODZICIELSKIE, brutto=SWIADCZENIE_RODZICIELSKIE,
+                        uwagi=['bez chorobowego / ulga na start: swiadczenie rodzicielskie 1 000 zl przez 52 tyg.'])
+        podstawa = ZUS_ETAPY_2027[etap_zus]['podstawa'] * (1 - ZUS_PRAC)
+    sr = 0.815 if wariant == '81.5' else (1.0 + 0.7) / 2
+    br = sr * podstawa
+    netto = br - max(0.0, 0.12 * br - 300.0)
+    uw = [] if forma == 'uop' else ['wymaga dobrowolnego chorobowego przez 90 dni przed porodem']
+    if netto < SWIADCZENIE_RODZICIELSKIE:
+        netto = SWIADCZENIE_RODZICIELSKIE; uw.append('wyrownanie do kwoty swiadczenia rodzicielskiego')
+    return dict(netto=round(netto, 2), brutto=round(br, 2), uwagi=uw)
 
 
 # --- rynek: widelki brutto UoP wg poziomu (zl/mies., ceny 2026) -----------------
@@ -201,8 +286,11 @@ WIDELKI = {
              'senior': (21000, 25000, 30000), 'staff': (27000, 32000, 40000)},
         b2b={'junior': (8000, 10000, 12500), 'mid': (15000, 19000, 24000),
              'senior': (20000, 25000, 32000), 'staff': (28000, 33000, 42000)},
-        zrodla='solid.jobs, eitt.pl, freenance.io, smartways.io (2026-12-03)'),
+        zrodla='solid.jobs, eitt.pl, freenance.io, smartways.io (2026-12-03)', typ='ogloszenia'),
 }
+# Typ zrodla widelek (v11). Ogloszenia i benchmarki portali pokazuja zwykle stawki ofert (czesto gorne),
+# a nie mediane wyplat - domyslnie mnozy sie je przez 0,9 [zalozenie, do sprawdzenia z GUS / raportem placowym].
+KOREKTA_ZRODLA = {'mediana': 1.0, 'gus': 1.0, 'umowa': 1.0, 'ogloszenia': 0.9, 'deklaracja': 0.85}
 # GUS: prognozowane przecietne wynagrodzenie 2027 10 033 zl brutto - punkt odniesienia dla kazdego
 # zawodu, gdy brak lepszych danych (mediana jest nizsza od sredniej o ok. 15-20%).
 WIDELKI_UOP_BRUTTO = WIDELKI['it_devops']['uop']       # zgodnosc wstecz (v9.x)
@@ -219,20 +307,25 @@ def _widelki(forma, zawod, widelki):
     return WIDELKI[zawod]['uop' if forma == 'uop' else 'b2b']
 
 
-def netto_z_poziomu(poziom, kwantyl='p50', forma='uop', zawod='it_devops', widelki=None, **kw):
+def netto_z_poziomu(poziom, kwantyl='p50', forma='uop', zawod='it_devops', widelki=None, zrodlo=None, **kw):
     """Netto miesieczne dla poziomu rynkowego i kwantyla ('p10'/'p50'/'p90').
-    `widelki` - wlasne widelki zawodu osoby {poziom: (p10, p50, p90)}: brutto dla UoP, netto dla B2B."""
+    `widelki` - wlasne widelki zawodu osoby {poziom: (p10, p50, p90)}: brutto dla UoP, netto dla B2B.
+    `zrodlo` - typ zrodla widelek ('mediana', 'gus', 'umowa', 'ogloszenia', 'deklaracja'): ogloszenia
+    i deklaracje sa korygowane w dol (KOREKTA_ZRODLA). Domyslnie typ z WIDELKI albo 'ogloszenia'."""
     i = {'p10': 0, 'p50': 1, 'p90': 2}[kwantyl]
     w = _widelki(forma, zawod, widelki)
     if poziom not in w:
         raise ValueError(f"poziom '{poziom}' nie wystepuje w widelkach ({', '.join(w)})")
+    if zrodlo is None:
+        zrodlo = WIDELKI.get(zawod, {}).get('typ', 'ogloszenia') if widelki is None else 'ogloszenia'
+    kor = KOREKTA_ZRODLA[zrodlo]
     if forma == 'uop':
-        return netto_uop(w[poziom][i], **kw)['netto']
-    return w[poziom][i]      # widelki B2B sa juz "na reke"
+        return netto_uop(w[poziom][i] * kor, **kw)['netto']
+    return w[poziom][i] * kor      # widelki B2B sa juz "na reke"
 
 
 def sciezka_netto(awanse, kwantyl='p50', forma='uop', start_year=2027, do_roku=2047,
-                  realny_wzrost=0.0, zawod='it_devops', widelki=None, **kw):
+                  realny_wzrost=0.0, zawod='it_devops', widelki=None, zrodlo=None, **kw):
     """Slownik {rok: netto} do parametru `incK`/`incG` silnika.
 
     awanse - {rok: poziom}, np. {2027: 'junior', 2029: 'mid', 2032: 'senior'} (nazwy poziomow z widelek)
@@ -246,9 +339,51 @@ def sciezka_netto(awanse, kwantyl='p50', forma='uop', start_year=2027, do_roku=2
         if biezacy is None:
             continue
         if y in awanse or not out:
-            baza = netto_z_poziomu(biezacy, kwantyl, forma, zawod=zawod, widelki=widelki, **kw)
+            baza = netto_z_poziomu(biezacy, kwantyl, forma, zawod=zawod, widelki=widelki, zrodlo=zrodlo, **kw)
             out[y] = round(baza * (1 + realny_wzrost) ** (y - start_year))
     return out
+
+
+def sciezka_awansow(start_rok, brutto_teraz, kroki=(), realny_wzrost=0.0, do_roku=None):
+    """Sciezka brutto {rok: brutto} z obecnej pensji i krokow awansu potwierdzonych przez osobe.
+
+    kroki          - [(lat_od_poprzedniego_kroku, brutto_po_awansie), ...], np. [(3, 12000), (4, 15000)]:
+                     terminy i kwoty z widelek zawodu (mediana, nie gorna granica ogloszen) i oceny osoby
+    realny_wzrost  - realny wzrost plac miedzy awansami (np. 0,01 = 1% rocznie; 0 = ostroznie)
+    Zwraca tez `skoki`: kroki, w ktorych realny wzrost przekracza 15% rocznie (do potwierdzenia).
+    """
+    out = {start_rok: round(brutto_teraz)}
+    y, b = start_rok, float(brutto_teraz)
+    skoki = []
+    for lat, nowe in kroki:
+        if lat <= 0: raise ValueError('kroki: lata do awansu musza byc dodatnie')
+        roczny = (nowe / b) ** (1 / lat) - 1 if b > 0 else 0.0
+        if roczny > 0.15: skoki.append((y + lat, round(roczny, 3)))
+        if realny_wzrost:
+            for k in range(1, lat): out[y + k] = round(b * (1 + realny_wzrost) ** k)
+        y += lat; b = float(nowe)
+        out[y] = round(b)
+    if realny_wzrost and do_roku:
+        for k in range(y + 1, do_roku + 1): out[k] = round(b * (1 + realny_wzrost) ** (k - y))
+    return dict(brutto=out, skoki=skoki)
+
+
+def netto_ze_sciezki(brutto, forma='uop', rok_urodzenia=None, koszty_mies=0.0, etap_zus='duzy'):
+    """{rok: brutto} -> ({rok: netto}, {rok: krancowa stawka PIT}) z ulga dla mlodych do 26 lat (UoP, zlecenie)
+    i forma zatrudnienia ('uop', 'zlecenie', 'ryczalt8_5', 'ryczalt12', 'ryczalt14', 'liniowy', 'skala_b2b')."""
+    inc, pit = {}, {}
+    for y, b in brutto.items():
+        rr = y if not isinstance(y, tuple) else y[0]
+        mlody = rok_urodzenia is not None and rr - rok_urodzenia < 26
+        if forma in ('uop', 'zlecenie'):
+            f = netto_uop if forma == 'uop' else netto_zlecenie
+            n = f(b, ulga_mlodych=mlody)
+            inc[y] = round(n['netto'])
+            pit[y] = 0.0 if (mlody and b * 12 <= ULGA_MLODYCH_LIMIT) else (0.32 if n['podstawa_roczna'] > PROG_SKALI else 0.12)
+        else:
+            inc[y] = round(netto_b2b(b, forma, koszty_mies, etap_zus=etap_zus)['netto'])
+            pit[y] = {'liniowy': 0.19, 'skala_b2b': 0.12}.get(forma, RYCZALT_STAWKI.get(forma, 0.12))
+    return inc, pit
 
 
 def rozklad_sciezek(awanse, forma='uop', **kw):

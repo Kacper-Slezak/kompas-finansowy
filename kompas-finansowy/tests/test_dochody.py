@@ -8,7 +8,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from dochody import (netto_uop, netto_b2b, zdrowotna_ryczalt, netto_z_poziomu, sciezka_netto,
                      rozklad_sciezek, POZIOMY, ULGA_MLODYCH_LIMIT, _pit_skala,
                      netto_zlecenie, netto_nierejestrowana, limit_nierejestrowana,
-                     emerytura_zus, szacuj_kapital_zus, trwanie_zycia, EMERYTURA_MIN_2026)
+                     emerytura_zus, szacuj_kapital_zus, trwanie_zycia, EMERYTURA_MIN_2026,
+                     zus_dzialalnosc, sciezka_b2b, zasilek_macierzynski, sciezka_awansow, netto_ze_sciezki)
 
 
 def test_pit_skala_prog_i_kwota_zmniejszajaca():
@@ -153,8 +154,10 @@ def test_nierejestrowana_dolicza_sie_do_innych_dochodow():
 def test_widelki_dowolnego_zawodu():
     """Widełki nie są przypisane do jednej branży: własne poziomy i kwoty z rynku zawodu osoby."""
     w = {'specjalista': (7000, 8500, 10000), 'kierownik': (10000, 12500, 15000)}
-    s = sciezka_netto({2027: 'specjalista', 2030: 'kierownik'}, widelki=w)
+    s = sciezka_netto({2027: 'specjalista', 2030: 'kierownik'}, widelki=w, zrodlo='mediana')
     assert s[2027] == round(netto_uop(8500)['netto']) and s[2030] == round(netto_uop(12500)['netto'])
+    o = sciezka_netto({2027: 'specjalista'}, widelki=w)          # ogłoszenia domyślnie -10%
+    assert o[2027] == round(netto_uop(8500 * 0.9)['netto'])
     try:
         netto_z_poziomu('mid', zawod='pielegniarka')
     except ValueError as e:
@@ -184,6 +187,47 @@ def test_emerytura_zus_ze_skladek():
     assert wcz['brutto'] < uop['brutto'] and wcz['uwagi']
     assert trwanie_zycia(60, 2026, 0) == 268.9 and trwanie_zycia(65, 2036, 1.0) == 232.7
     assert szacuj_kapital_zus(10, 8000) == round(10 * 12 * 0.1952 * 8000)
+
+
+def test_v11_etapy_zus_dzialalnosci_i_ryczalt14():
+    assert zus_dzialalnosc('ulga_na_start') == 0 and zus_dzialalnosc('preferencyjny') == 469.85
+    assert zus_dzialalnosc('duzy') == 2052.15 and zus_dzialalnosc('duzy', chorobowe=False) == 1904.66
+    u = netto_b2b(14000, 'ryczalt14', etap_zus='ulga_na_start')['netto']
+    p = netto_b2b(14000, 'ryczalt14', etap_zus='preferencyjny')['netto']
+    d = netto_b2b(14000, 'ryczalt14', etap_zus='duzy')['netto']
+    assert u > p > d
+    assert netto_b2b(14000, 'ryczalt12')['netto'] > d          # 14% < 12% na rękę
+    s = sciezka_b2b((2031, 7), {2031: 14000}, 'ryczalt14')
+    assert list(s) == [(2031, 7), (2032, 1), (2034, 1)]        # start, +6 mies., +30 mies.
+    assert s[(2031, 7)] > s[(2032, 1)] > s[(2034, 1)]
+    lin = netto_b2b(20000, 'liniowy', koszty_mies=1000)
+    assert abs(lin['zdrowotna'] - 0.049 * (20000 - 1000 - 2052.15)) < 0.01
+
+
+def test_v11_zasilek_macierzynski():
+    """2026 kontrolnie: duży ZUS 3 974,85 zł brutto przy podstawie 5 652 zł (ifirma.pl): 0,815 x 5652 x 0,8629."""
+    assert abs(0.815 * 5652 * (1 - 0.1371) - 3974.85) < 2
+    d = zasilek_macierzynski('dzialalnosc', etap_zus='duzy')
+    assert abs(d['brutto'] - 0.815 * 6019.80 * (1 - 0.1371)) < 0.01 and d['netto'] < d['brutto']
+    assert zasilek_macierzynski('dzialalnosc', etap_zus='ulga_na_start')['netto'] == 1000
+    assert zasilek_macierzynski('dzialalnosc', etap_zus='preferencyjny')['netto'] >= 1000
+    assert zasilek_macierzynski('dzialalnosc', chorobowe=False)['netto'] == 1000
+    u = zasilek_macierzynski('uop', brutto=10000)
+    assert abs(u['brutto'] - 0.815 * 10000 * (1 - 0.1371)) < 0.01
+
+
+def test_v11_sciezka_awansow_bez_skokow():
+    s = sciezka_awansow(2027, 10000, [(3, 12000), (4, 14500)])
+    assert s['brutto'] == {2027: 10000, 2030: 12000, 2034: 14500} and s['skoki'] == []
+    j = sciezka_awansow(2027, 10000, [(2, 16300)])             # +63% w 2 lata = skok do potwierdzenia
+    assert j['skoki'] and j['skoki'][0][0] == 2029
+    w = sciezka_awansow(2027, 10000, [(2, 11000)], realny_wzrost=0.01, do_roku=2031)
+    assert w['brutto'][2028] == 10100 and w['brutto'][2031] > 11000
+    inc, pit = netto_ze_sciezki({2027: 7000, 2029: 9000, 2032: 12000}, 'uop', rok_urodzenia=2004)
+    assert pit[2027] == 0.0                     # 84 000 zł < limit ulgi 85 528 zł
+    assert pit[2029] == 0.12                    # ponad limit ulgi: krańcowa 12%
+    assert pit[2032] == 0.32                    # bez ulgi, podstawa > 120 tys. zł
+    assert inc[2027] > round(netto_uop(7000)['netto'])
 
 
 if __name__ == '__main__':

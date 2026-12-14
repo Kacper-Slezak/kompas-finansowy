@@ -189,7 +189,7 @@ def test_v10_raport_zawiera_liczby_kluczowe_i_przechodzi_kontrole():
     with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False, encoding='utf-8') as f:
         plik = f.name
     txt = an.raport(pr, n=0, plik=plik, druk=False)
-    assert '### Najważniejsze liczby' in txt and '### Majątek w wieku' in txt and 'silnik 10.' in txt
+    assert '### Najważniejsze liczby' in txt and '### Majątek w wieku' in txt and 'silnik 11.' in txt and '### Słowniczek' in txt and '### Koszty w fazach' in txt
     wynik = CISZA(an.kontrola, pr, plik)
     assert all(wynik.values()), wynik
 
@@ -215,6 +215,48 @@ def test_v10_pytania_pytaja_o_emeryture_i_opcje():
     assert 'emerytura_zus' in q['emerytura']
     assert 'prog_przezycia' in q['opcje'] and 'smierc_partnera' in q['opcje'] and 'kariera_w_mc' in q['opcje']
     assert any(x['param'] == 'kid_until' for x in q['lista'])
+
+
+def test_v11_blokada_niepotwierdzonych_skokow():
+    """A2: skok dochodu > 15% rocznie bez potwierdzenia blokuje liczenie (CLI), potwierdzony - nie."""
+    with tempfile.NamedTemporaryFile('w', suffix='.py', delete=False, encoding='utf-8') as f:
+        f.write("BAZA = dict(partner=False, births=(), incK={2027: 8000, 2029: 13000})\n")
+    pr = pm.wczytaj(f.name)
+    assert an.skoki_profilu(pr) and an.skoki_profilu(pr)[0]['rok'] == 2029
+    try:
+        an.blokada_skokow(pr)
+    except SystemExit as e:
+        assert 'POTWIERDZONE_SKOKI' in str(e)
+    else:
+        raise AssertionError('brak blokady')
+    pr.POTWIERDZONE_SKOKI = {2029: 'awans potwierdzony umową'}
+    an.blokada_skokow(pr)
+    pr.SKOKI = []                                   # profil z wywiadu bez skoków: liczy się z brutto
+    pr.POTWIERDZONE_SKOKI = {}
+    an.blokada_skokow(pr)
+
+
+def test_v11_koszty_w_fazach_i_zakupy_w_dzwigniach():
+    pr = pm.wczytaj(RODZINA)
+    kf = an.koszty_fazy(pr)
+    fazy = [x['faza'] for x in kf]
+    assert fazy[0] == 'start' and 'małe dzieci' in fazy and 'wiek 85+' in fazy
+    for x in kf:
+        assert abs(sum(x.get(k, 0) for k in ('mieszkanie', 'dzieci', 'auta', 'podroze', 'zycie_i_zdrowie',
+                                              'jednorazowe')) - x['razem']) < 1
+    tr = CISZA(an.tornado, pr)
+    assert all('zakupy' in x for x in tr)
+    bez = next(x for x in tr if x['nazwa'] == 'bez_domu')
+    assert 'bez domu' in bez['zakupy']
+
+
+def test_v11_siatka_zdrowia_dziala_przy_kosztach_zaleznych_od_wieku():
+    """Regresja v10.1: health_creep_ages nadpisywało wariant health_creep w siatce zwrot x zdrowie."""
+    pr = pm.wczytaj(RODZINA)
+    ry = CISZA(an.ryzyko, pr, n=5)
+    wiersz = ry['siatka'][0.04]
+    assert wiersz[0] is None or wiersz[2] is None or wiersz[0] <= wiersz[1] <= wiersz[2]
+    assert len(set(wiersz)) > 1
 
 
 if __name__ == '__main__':

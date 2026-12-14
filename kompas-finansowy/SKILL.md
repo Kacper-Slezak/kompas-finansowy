@@ -9,59 +9,50 @@ Miesięczna symulacja przepływów pieniężnych w realnych złotówkach z polsk
 
 ## Zasady nienaruszalne
 - **Nie zmyślaj danych osoby.** Każda liczba ma etykietę `[dane]`, `[szacunek: uzasadnienie]`, `[źródło: URL, data]` albo `[założenie]`; braki trafiają do notatki jako pytania.
-- **Nie zakładaj zawodu, branży ani stylu życia.** Skill nie ma domyślnego zawodu: widełki płac, typowe tempo awansów, sens działalności czy certyfikatów sprawdzasz dla zawodu osoby (WebSearch: raporty płacowe, ogłoszenia, GUS) i podajesz jako `widelki={poziom: (p10, p50, p90)}`. `dochody.WIDELKI['it_devops']` to tylko przykład formatu. Koszt dziecka, podróże, hobby, pomoc domowa, auta, ślub, pomoc rodzicom, cena domu to wybory osoby: wartości domyślne (`STYL_ZYCIA`) są przykładem, przed liczeniem `analizy.py pytania` i wywiad. Gdy wynik wymaga zmiany takiej wartości, nie zmieniaj jej po cichu – pokaż wariant i zapytaj.
-- **Plan ma być elastyczny jak życie.** Wydatki odkładalne (auto) nie wypadają w czasie urlopu macierzyńskiego ani utraty dochodu (`car_flex`); na emeryturze potrzeby maleją (`decline_age`); koszty zdrowia rosną głównie z wiekiem (`health_creep_ages`); po śmierci partnera koszty gospodarstwa maleją, a emerytura liczy się jako renta wdowia (`partner_death`).
-- **Ścieżka dochodu bez skoków.** Awanse zgodne z typową ścieżką w zawodzie osoby i jej oceną; `pytania` flaguje wzrost netto powyżej 15% rocznie – taki skok wymaga potwierdzenia (awans, zmiana pracy).
-- **Próg przeżycia Monte Carlo to decyzja osoby**, nie stała modelu: pokaż `analizy.py progi` (ile lat pracy kosztuje każdy próg i ile kapitału zostaje niewykorzystane) i zapisz wybór w `PROG`.
-- **Majątek pokazuj z rozbiciem**: oszczędności (płynne) osobno od nieruchomości i z liczbą lat wydatków (`analizy.py majatek`). „Majątek razem” z domem sugeruje bogactwo, którego nie da się wydać.
-- Przepisy, limity, stawki rynkowe i kursy tylko ze źródła sprawdzonego WebSearch w roku liczenia (`references/przepisy.md` to punkt wyjścia).
-- **Liczy kod, nie głowa, i kod pisze tabele.** Tabele do notatki generuje `analizy.py raport` – nie przepisuj liczb ręcznie. Po zmianie kodu `python3 tests/run_tests.py` – wszystko musi przejść, nowy błąd = nowy test.
-- Profil osoby trzymaj **poza folderem skilla**, z `WYMAGA_SILNIKA = '10.0'` (stara kopia skilla zgłosi błąd zamiast liczyć bez nowych parametrów).
-- Nie raportuj samego `survival`: zawsze z `no_hole`, `ruin_share` i `max_cd_p90`.
+- **Nie zakładaj zawodu, branży ani stylu życia.** Widełki płac i tempo awansów sprawdzasz dla zawodu i miasta osoby (WebSearch: raporty płacowe, GUS, ogłoszenia) – `dochody.WIDELKI['it_devops']` to tylko wzór formatu. Ogłoszenia i benchmarki portali to stawki ofert, nie mediany wypłat: `zrodlo='ogloszenia'` obniża je o 10%. Koszty dziecka, podróże, hobby, auta, ślub, cena domu to wybory osoby; wartość domyślna to punkt odniesienia, nie odpowiedź.
+- **Ścieżka dochodu tylko potwierdzona.** Awans = termin i kwota, które osoba potwierdza (mediana widełek zawodu jako wartość startowa). Brak wiedzy = ostrożnie: bez awansów, realnie +1% rocznie, większa niepewność w Monte Carlo. Skok > 15% realnie rocznie **blokuje liczenie** (`analizy.py` kończy się błędem), dopóki osoba go nie potwierdzi (`POTWIERDZONE_SKOKI = {rok: 'powód'}`).
+- **Najpierw założenia, potem liczby.** Przed liczeniem pokaż osobie listę „przyjmuję X” (`wywiad.py zalozenia`) jako kartę do potwierdzenia – nie dopiero w notatce.
+- **Plan elastyczny jak życie.** Auto nie wypada w czasie urlopu macierzyńskiego ani utraty pracy (`car_flex`); zakup mieszkania przesuwa się, gdy brakuje wkładu (`flat_max_postpone`), a bez wkładu plan zostaje przy najmie (bank nie da kredytu bez wkładu); na starość potrzeby maleją (`decline_age`, `late_life`); zdrowie drożeje z wiekiem (`health_creep_ages`); po śmierci partnera koszty maleją, emerytura to renta wdowia (`partner_death`).
+- **Próg przeżycia Monte Carlo to decyzja osoby** (`analizy.py progi`), zapisany w `PROG`. Pokazuj też wiek ruiny: ruina w wieku 95 lat to inne ryzyko niż w wieku 30 lat.
+- **Majątek z rozbiciem**: oszczędności osobno od nieruchomości, z liczbą lat wydatków.
+- Przepisy, limity i stawki tylko ze źródła sprawdzonego WebSearch w roku liczenia (`references/przepisy.md` to punkt wyjścia).
+- **Liczy kod i kod pisze tabele** (`analizy.py raport`) – liczb nie przepisuje się ręcznie. Po zmianie kodu `python3 tests/run_tests.py` – wszystko musi przejść, nowy błąd = nowy test.
+- Profil osoby **poza folderem skilla**, z `WYMAGA_SILNIKA = '11.0'`.
+- Nie raportuj samego `survival`: zawsze z `no_hole`, `ruin_share` (i wiekiem ruiny) oraz `max_cd_p90`.
 
 ## Wybór trybu
 | Pytanie | Co zrobić |
 |---|---|
-| Jedno konkretne (nadpłacać czy inwestować? działalność czy etat? czy kurs/certyfikat się opłaci? ile netto z oferty? ile emerytury z ZUS?) | krótki wywiad tylko o potrzebne dane → `analizy.py breakeven` albo funkcja z `dochody.py` (`netto_uop`, `netto_b2b`, `emerytura_zus`) → odpowiedź w czacie z liczbami i warunkiem |
+| Jedno konkretne (ile netto z oferty? działalność czy etat? ile zasiłku macierzyńskiego? ile emerytury z ZUS? nadpłacać czy inwestować?) | dopytaj tylko o potrzebne dane → funkcja z `dochody.py` (`netto_uop`, `netto_b2b` z `etap_zus`, `sciezka_b2b`, `zasilek_macierzynski`, `emerytura_zus`) albo `analizy.py breakeven` → odpowiedź w czacie z liczbami i warunkiem |
 | „Kiedy mogę przestać pracować?”, pełny plan | pełny przebieg poniżej |
-| Wybór drogi zawodowej | profil + `SCIEZKI` → `analizy.py kariera --n 200`; niepewność terminu awansów → `MC` w profilu |
-| „Czy stać mnie na dom za X?” | `analizy.py dom --profil P [--scenariusz S]`: testy na złotówki, dźwignie, pakiet, MC. Nigdy nie kończ na „dom nie przechodzi” – pokaż, co go odblokowuje i ile to kosztuje w latach pracy |
-| „Co jeśli...” (utrata pracy, dziecko, choroba, śmierć partnera, dom) | `ZYCIE`/`WARIANTY` → `zycie`, `tornado` |
-| Co ustalić z osobą przed liczeniem | `analizy.py pytania --profil P` |
-| Ile ryzyka przyjąć | `analizy.py progi --profil P` (tabela progów przeżycia) |
-| Odporność planu | `ryzyko`, `sweep` |
-| Tabele do notatki / sprawdzenie starej notatki | `analizy.py raport --profil P --plik T.md [--progi]`; `analizy.py kontrola --profil P --notatka N.md` |
+| Wybór drogi zawodowej | profil + `SCIEZKI` → `analizy.py kariera --n 200` |
+| „Czy stać mnie na mieszkanie / dom za X?” | `analizy.py dom` (dom) albo zdarzenia `mieszkanie_test` / `mieszkanie_porzucone` w przebiegu; zawsze pokaż, co odblokowuje zakup i ile to kosztuje w latach pracy |
+| „Co jeśli...” | `ZYCIE` / `WARIANTY` → `zycie`, `tornado` (kolumna „zakupy” pokazuje, czy wariant zmienia decyzję o zakupie) |
+| Ile ryzyka przyjąć | `analizy.py progi` |
+| Tabele do notatki / kontrola starej notatki | `analizy.py raport --plik T.md [--progi]`; `analizy.py kontrola --notatka N.md` |
 
 ## Pełny przebieg
-1. **Kontekst.** Sprawdź, czy osoba ma notatki, vault, CV albo projekt z danymi i poprzednią prognozą – przeczytaj je, nie pytaj o to, co tam jest. Wypisz sprzeczności między źródłami.
-2. **Wywiad – interaktywnie, nie pisaniem.** Osoba ma klikać, nie wypisywać liczb: suwaki z wartością odniesienia, przyciski wyboru, pola wyboru. Jedno źródło pytań: `scripts/wywiad.py` (pytania nie zakładają zawodu ani stylu życia; wartości startowe to punkty odniesienia).
-   - **Narzędzie pytań z suwakami dostępne** (karty z `kind: number`): `python3 wywiad.py karty [--odpowiedzi odp.json]` daje kolejne karty (po 4 pytania) gotowe do zadania; zadaj jedną-dwie karty, odczytaj odpowiedzi (`wywiad.odczytaj`), dopisz do `odp.json` i wywołaj `karty` ponownie – pytania warunkowe (zakup, partner, dzieci) pojawiają się dopiero po odpowiedzi, od której zależą. Zanim zapytasz, pomiń to, co już wiesz z notatek osoby (wpisz do `odp.json`).
-   - **Brak takiego narzędzia, ale jest widżet lub strona** (np. czat z widżetami HTML, artefakt): `python3 wywiad.py formularz --plik formularz.html` – jeden formularz z suwakami i polami wyboru; przycisk „Wyślij” w czacie z widżetami odsyła odpowiedzi jako wiadomość (JSON), gdzie indziej pokazuje JSON do skopiowania.
-   - **Tylko tekst:** pytania z karty jako lista z wartościami odniesienia; „ok” = przyjmij wszystkie.
-   - Z odpowiedzi: `python3 wywiad.py profil --odpowiedzi odp.json --plik ~/fire/profil_<imie>.py` – gotowy profil z etykietami (`[dane: wywiad]` / `[założenie]`). Potem dopytaj tylko o to, czego formularz nie obejmuje (własna ścieżka awansów, nietypowe dochody, pomoc rodzicom, szczegóły kredytu), i popraw profil.
-   Zakres wywiadu (karty `wywiad.py` + dopytanie):
-   - **Dane:** daty urodzenia (obu osób), stan kont i długów (gotówka, zwykły rachunek z ceną zakupu, IKE, IKZE, OKI, PPK, kredyty, karty), dochód brutto i forma zatrudnienia teraz i w planie, wspólne finanse i ślub, dzieci, mieszkanie/dom/najem, nadpłata vs inwestowanie. **Emerytura z ZUS:** stan konta i subkonta z PUE ZUS (informacja o stanie konta) i staż; gdy osoba go nie zna – `dochody.szacuj_kapital_zus(lata, średnie brutto)` z etykietą `[szacunek]` i prośbą o sprawdzenie.
-   - **Koszty stylu życia:** szkic profilu → `analizy.py pytania` → pytanie o każdą pozycję (koszt dziecka i do kiedy na utrzymaniu, pomoc przy mieszkaniu dziecka, podróże w każdej fazie, hobby, pomoc domowa, auta, ubezpieczenia, pomoc rodzicom, standard życia i jego spadek na starość, dom). Dopytanie też suwakiem albo wyborem: wartość odniesienia ze źródła jako wartość startowa, osoba ją przesuwa. Bez odpowiedzi: wartość odniesienia z `[założenie – niepotwierdzone]`, wariant ±30%, pytanie w „Czego brakuje”.
-   - **Kariera:** zawód, stanowisko, poziom i staż dziś; kiedy realnie kolejny poziom (osoba zna swoją firmę lepiej niż widełki); widełki rynkowe jej zawodu i miasta z WebSearch; plany (zmiana pracy, działalność, specjalizacja, przerwa) i prawdopodobieństwo każdej ścieżki → `SCIEZKI`, `FALLBACK`; niepewność terminu awansów i poziomu płac → `MC = dict(awans_opoznienie={0: p0, 12: p12, 24: p24}, dochod_sd=0.1)`.
-   - **Opcje symulacji:** próg przeżycia (tabela `progi`), zmienność 12–18%, spadek wydatków na emeryturze, koszty zdrowia według wieku, elastyczne zakupy, guardrails, glidepath, część oszczędności przed zakupem mieszkania na emeryturę (`flat_fund_share`), scenariusze życiowe (utrata pracy, choroba, śmierć partnera z polisą i bez), warianty ±30%. Lista w `analizy.py pytania`.
-3. **Profil.** Wygeneruj go z wywiadu (`wywiad.py profil`) albo skopiuj `przyklady/profil_szablon.py` (singiel) lub `przyklady/profil_rodzina.py` (para/rodzina) do folderu osoby jako `profil_<imie>.py` (szablon sam znajduje najnowszą wersję skilla; `FIRE_SKILL_SCRIPTS` wymusza konkretną). Dochody z brutto funkcjami `dochody.py`, stawka krańcowa PIT w `pitK/pitG`, emerytura `pensK/pensG` z `dochody.emerytura_zus` (przy wcześniejszym odejściu `do_roku` = rok końca pracy, drugi przebieg). Uzupełnij `ZRODLA`, `SCENARIUSZE` (ostrożny / realistyczny / ambitny / pakiet dźwigni), `WARIANTY`, `ZYCIE`, `SCIEZKI`, `PROG`, `MC`.
-4. **Liczenie** (z katalogu `scripts/`; `wszystko` zaczyna od ostrzeżenia, gdy zostały niepotwierdzone koszty albo skoki dochodu):
-   - `python3 analizy.py wszystko --profil P` – prognoza, scenariusze z MC, majątek z rozbiciem, tornado, życie, kariera, ryzyko, dom;
-   - `python3 analizy.py progi --profil P` – progi przeżycia → osoba wybiera → `PROG`; `sweep` daje `rd` dla wybranego progu → wpisz do `BAZA` i przelicz;
-   - `python3 analizy.py kariera --profil P --n 200`; `breakeven --brutto X --forma ryczalt12`.
-5. **Diagnoza.** Ostrzeżenia z `M.warnings`; ruina = ścieżka nieważna; dom oblany → `analizy.py dom`; nadmiar kapitału (`nadmiar`) → rozmowa o progu i guardrails, nie cichy wybór.
-6. **Wykresy:** `python3 wykresy.py KATALOG --profil P --prefiks <prefiks>` (scenariusze, majątek z rozbiciem, płynność, dźwignie, kariera, przepływy); obejrzyj PNG.
-7. **Checklista** `references/checklista.md` – każdy punkt: uwzględniony / pominięty / do sprawdzenia.
-8. **Notatka i zapis** wg `references/raport.md`: tabele z `analizy.py raport --plik`, Ty piszesz streszczenie, wnioski, założenia i pytania. Po zapisie `kontrola` na gotowej notatce.
-9. **Odpowiedź:** główny wniosek z warunkiem, kilka liczb (oszczędności osobno od nieruchomości), wybrany próg przeżycia, niepotwierdzone koszty, pytania, gdzie zapisano.
+1. **Kontekst.** Jeśli osoba ma notatki, vault albo projekt z danymi i wcześniejszą prognozą, a pozwala z nich korzystać – przeczytaj je i nie pytaj o to, co tam jest; odpowiedzi z nich wpisz do `odp.json`. Wypisz sprzeczności między źródłami.
+2. **Wywiad interaktywny** (`scripts/wywiad.py`; osoba klika, nie pisze):
+   - Pierwsza karta to **tryb**: *ogólny* (kilka kart, reszta jako jawne założenia) albo *dokładny* (osie czasu obu osób, staż, zmiana formy zatrudnienia, wydatki i podróże w fazach, mieszkanie krok po kroku).
+   - `python3 wywiad.py karty --odpowiedzi odp.json --ile 2` → zadaj 1–2 karty narzędziem pytań (suwaki `kind: number` z wartością startową, wybory, pola wyboru), odczytaj (`wywiad.odczytaj`), dopisz do `odp.json`, powtórz. Pytania warunkowe (partner, nauka, zakup, dzieci) pojawiają się po odpowiedzi, od której zależą.
+   - **Partner od razu**, gdy plan obejmuje parę: etap (praca / nauka), zawód, forma, kwota z oferty, start pracy, awanse.
+   - Przed suwakami pensji i ceny za m² sprawdź WebSearch medianę widełek zawodu i ceny w lokalizacji osoby – podaj je w treści pytania jako punkt odniesienia.
+   - Bez narzędzia pytań: `python3 wywiad.py formularz --plik f.html` (suwaki, wybory, pytania warunkowe na bieżąco, motyw jasny/ciemny; „Wyślij” odsyła JSON przez `sendPrompt`). Tylko tekst: lista z wartościami odniesienia, „ok” = przyjmij.
+3. **Założenia przed liczeniem.** `python3 wywiad.py zalozenia --odpowiedzi odp.json` → karty „Które z tych założeń zmienić?” (pola wyboru, po 4). Zaznaczone dopytaj (suwakiem), uwagi (skok dochodu, za mało pokoi) omów.
+4. **Profil.** `python3 wywiad.py profil --odpowiedzi odp.json --plik ~/fire/profil_<imie>.py` – gotowy profil: ścieżki dochodu z etapami ZUS i stażem, zasiłek macierzyński z etapu ZUS, cena mieszkania w cenach dzisiejszych (`flat_price_year`), podróże w fazach, `OPISY_SCENARIUSZY`, `ZALOZENIA`, `SKOKI`, `MC` dla obu osób; `ZRODLA` z kluczami parametrów silnika. Szablony ręczne: `przyklady/profil_szablon.py`, `przyklady/profil_rodzina.py`.
+5. **Liczenie** (z `scripts/`): `analizy.py progi --profil P` → osoba wybiera próg → `PROG`; `analizy.py wszystko --profil P`; `analizy.py raport --profil P --plik tabele.md --progi`. Niepotwierdzony skok dochodu zatrzyma liczenie – wróć do osoby (`--mimo-skokow` tylko do podglądu).
+6. **Diagnoza.** Ostrzeżenia z modelu; ruina wcześnie (zakup ponad siły) ≠ ruina późno (koszty opieki); brak wkładu → co odblokowuje zakup; nadmiar kapitału → rozmowa o progu i guardrails.
+7. **Wykresy:** `python3 wykresy.py KATALOG --profil P --prefiks <prefiks>`; obejrzyj PNG.
+8. **Checklista** `references/checklista.md`, potem **notatka** wg `references/raport.md`: tabele z `raport` (scenariusze z opisem założeń, najważniejsze liczby, majątek z rozbiciem, koszty w fazach, dźwignie z kolumną zakupów, życie, ryzyko, rok po roku, założenia, „skąd te liczby”, co model uwzględnia, słowniczek) + Twoje streszczenie, wnioski i pytania. Po zapisie `kontrola`.
+9. **Odpowiedź:** główny wniosek z warunkiem, kilka liczb (oszczędności osobno od nieruchomości), próg przeżycia, założenia do potwierdzenia, gdzie zapisano.
 
 ## Pliki
-- `scripts/fire_pl_engine.py` – silnik v10.1 (API i parametry: `references/silnik.md`; `STYL_ZYCIA` – parametry do wywiadu)
-- `scripts/dochody.py` – brutto → netto, widełki dowolnego zawodu, ścieżki awansów, emerytura z ZUS ze składek
-- `scripts/wywiad.py` – interaktywny wywiad: karty z suwakami i wyborami, formularz HTML, profil z odpowiedzi
-- `scripts/profil.py`, `scripts/analizy.py`, `scripts/wykresy.py` – profil i analizy dla dowolnej osoby
-- `przyklady/` – dwa syntetyczne profile-wzory (bez zawodu i danych osobowych)
-- `tests/` – 92 testy + 8 niezależnych weryfikacji wzorów (`run_tests.py`)
+- `scripts/fire_pl_engine.py` – silnik v11.0 (parametry: `references/silnik.md`)
+- `scripts/dochody.py` – brutto → netto (etat, zlecenie, działalność: ryczałt 8,5/12/14%, liniowy, skala; etapy ZUS), widełki dowolnego zawodu, ścieżka awansów, zasiłek macierzyński, emerytura z ZUS
+- `scripts/wywiad.py` – wywiad: tryby, karty z suwakami, formularz HTML, założenia, profil z odpowiedzi
+- `scripts/profil.py`, `scripts/analizy.py`, `scripts/wykresy.py` – profil, analizy, raport, wykresy
+- `przyklady/` – syntetyczne profile-wzory; `tests/` – 107 testów + 8 weryfikacji wzorów, scenariusz testowy 01
 - `references/` – `silnik.md`, `przepisy.md`, `checklista.md`, `raport.md`
 
 Wymagania: Python 3.10+, numpy, matplotlib (do wykresów).

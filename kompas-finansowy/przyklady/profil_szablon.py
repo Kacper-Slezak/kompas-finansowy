@@ -39,7 +39,7 @@ def _skrypty():
 sys.path.insert(0, _skrypty())
 from dochody import netto_uop, netto_b2b, sciezka_netto, emerytura_zus   # noqa: E402
 
-WYMAGA_SILNIKA = '10.0'          # profil korzysta z parametrów v10 - starszy silnik zgłosi błąd
+WYMAGA_SILNIKA = '11.0'          # profil korzysta z parametrów v11 - starszy silnik zgłosi błąd
 PROG = 0.88                      # próg przeżycia Monte Carlo: DECYZJA OSOBY (analizy.py progi)
 MC = dict(awans_opoznienie={0: 0.6, 12: 0.3, 24: 0.1}, dochod_sd=0.10)   # [założenie] kariera w losowaniu
 
@@ -60,7 +60,7 @@ BAZA = dict(
     # stan kont na start (OBOWIĄZKOWE - bez tego model zaczyna od zera)
     init_R=15000, init_T=10000, init_T_basis=0.9, init_IKE=8000, init_IKE_basis=0.85,
     # mieszkanie: najem do zakupu, zakup w 2030
-    rent=2500, rent_from=(START, 1), buy_flat=True, flat_buy=(2031, 6), flat_price=600000,
+    rent=2500, rent_from=(START, 1), buy_flat=True, flat_buy=(2031, 6), flat_price=600000, flat_price_year=START,
     flat_loan=510000, flat_cash_need=110000, flat_aid=0, flat_rate=0.065, flat_years=30,
     flat_fees=800, flat_reno=60000, flat_reno_months=12,
     buy_house=False,
@@ -75,9 +75,9 @@ BAZA = dict(
 )
 
 ZRODLA = {
-    'BRUTTO': '[założenie] plan awansów - podmień na ofertę i widełki rynkowe (dochody.WIDELKI_*)',
+    'incK': '[założenie] plan awansów - podmień na ofertę, terminy i kwoty potwierdzone przez osobę (dochody.sciezka_awansow)',
     'init_*': '[założenie] stan kont - zapytaj o saldo każdego konta i cenę zakupu (baza Belki)',
-    'flat_*': '[założenie] cena 45 m² w mieście średniej wielkości - sprawdź ogłoszenia',
+    'flat_price': '[założenie] cena 45 m² w mieście średniej wielkości, ceny z roku startu - sprawdź ogłoszenia',
     'rent': '[założenie] najem kawalerki',
     'pensK': '[szacunek: dochody.emerytura_zus ze ścieżki BRUTTO; kapitał startowy - [założenie], sprawdź w PUE ZUS]',
     'health_creep_ages': '[założenie] do potwierdzenia z osobą (0 / 1 / 2% ponad inflację)',
@@ -98,7 +98,16 @@ WARIANTY = {                     # jedno założenie naraz (tornado)
     'zdrowie_0%': dict(health_creep_ages=None, health_creep=0.0), 'mieszkanie_+1,3%': dict(fees_creep=0.013),
     'polowa_przed_zakupem_na_IKE': dict(flat_fund_share=0.5), 'bez_spadku_wydatkow': dict(decline_age=None),
     'glidepath': dict(glide=True), 'rd_1%': dict(rd=0.01),
+    'ceny_nieruchomosci_0%': dict(prop_growth=0.0), 'ceny_nieruchomosci_3%': dict(prop_growth=0.03),
 }
+
+OPISY_SCENARIUSZY = {            # co zakłada każdy scenariusz - trafia do raportu
+    'ostrożny': 'pensja o 15% niższa niż w planie, zwrot 3% realnie',
+    'realistyczny': 'ścieżka BRUTTO z profilu, zwrot 4% realnie',
+    'ambitny': 'działalność od 2032 r. (21 tys. zł netto), niższa emerytura z ZUS, zwrot 5% realnie',
+    'pakiet': 'podróże -30%, rezerwa 9 mies., dorabianie 3 000 zł przez 5 lat po odejściu',
+}
+POTWIERDZONE_SKOKI = {}          # {rok: 'powód'} - skok dochodu > 15% rocznie potwierdzony przez osobę
 
 ZYCIE = {                        # scenariusze życiowe
     'utrata_pracy_6m_2029': dict(shocks=((12 * (2029 - START), 6, 'K', 0.0),)),

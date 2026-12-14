@@ -36,7 +36,7 @@ Wystarczy jedno zdanie w nowej rozmowie:
 Użyj skilla kompas-finansowy – chcę policzyć, kiedy mogę przestać pracować.
 ```
 
-Claude pokaże karty z suwakami i przyciskami (albo formularz jak na obrazkach wyżej): rok urodzenia, dochód, oszczędności, mieszkanie, wydatki, rodzina, emerytura. Wartości startowe to punkty odniesienia – przesuwasz tylko to, co Cię nie opisuje. Potem Claude dopyta o szczegóły, policzy scenariusze i przygotuje notatkę z tabelami.
+Najpierw wybierasz tryb: **ogólny** (kilka kart, reszta jako jawne założenia) albo **dokładny** (osie czasu obu osób, staż, przejście na działalność, mieszkanie krok po kroku, wydatki i podróże w fazach życia). Potem Claude pokazuje karty z suwakami i przyciskami (albo formularz jak na obrazkach wyżej) – wartości startowe to punkty odniesienia, przesuwasz tylko to, co Cię nie opisuje. Przed liczeniem dostajesz listę założeń do potwierdzenia, a na końcu notatkę z tabelami.
 
 Do jednego konkretnego pytania:
 
@@ -48,12 +48,14 @@ etatu przy 15 000 zł brutto? Dopytaj tylko o potrzebne dane.
 ## Co dostajesz
 
 - **Główny wniosek z warunkiem**, np. „koniec pracy w wieku 58 lat, jeśli awans przyjdzie do 2030 r.”.
-- **Trzy scenariusze** (ostrożny, realistyczny, ambitny) z Monte Carlo: rozkład wieku odejścia, szansa, że pieniędzy wystarczy, ryzyko długu.
+- **Trzy scenariusze** (ostrożny, realistyczny, ambitny) z opisem, co każdy zakłada, i z Monte Carlo: rozkład wieku odejścia, szansa, że pieniędzy wystarczy, ryzyko długu i w jakim wieku.
+- **Ścieżkę dochodu bez fantazji**: awanse tylko z terminem i kwotą, które potwierdzasz; skok pensji ponad 15% rocznie bez potwierdzenia zatrzymuje liczenie.
+- **Koszty w fazach życia** (start, małe dzieci, szkoła, po dzieciach, emerytura, starość) i test wkładu przy zakupie mieszkania.
 - **Majątek z rozbiciem** na oszczędności i nieruchomość – „3 mln zł” z domem to nie to samo co 3 mln zł na koncie.
 - **Tabelę progów ryzyka** – sam wybierasz, ile ryzyka akceptujesz, i widzisz, ile lat pracy to kosztuje.
 - **Dźwignie**: co najbardziej zmienia wynik (dochód, zakup, koszty, zwrot z inwestycji, zdrowie).
 - **Scenariusze życiowe**: utrata pracy, choroba, dziecko, śmierć partnera z polisą i bez.
-- **Emeryturę z ZUS** liczoną ze składek (tablice GUS, najniższa emerytura, staż, renta wdowia).
+- **Emeryturę z ZUS** liczoną ze składek (tablice GUS, najniższa emerytura, staż, renta wdowia), etapy ZUS na działalności (ulga na start, preferencyjny, duży) i zasiłek macierzyński zależny od etapu.
 - Wykresy PNG i notatkę Markdown gotową do zapisania (np. w Obsidianie).
 
 Każda liczba ma etykietę: Twoje dane, szacunek, źródło albo założenie. Skill nie decyduje za Ciebie o stylu życia – koszt dziecka, podróże czy cena domu to Twoje wybory.
@@ -67,10 +69,10 @@ Skill nie przegląda Twojego komputera. Claude widzi tylko to, co podasz w rozmo
 ```
 kompas-finansowy/
   SKILL.md            instrukcja dla Claude
-  scripts/            silnik symulacji (v10.1), dochody i ZUS, wywiad z suwakami, analizy, wykresy
+  scripts/            silnik symulacji (v11.0), dochody i ZUS, wywiad z suwakami, analizy, wykresy
   references/         przepisy (stan na 12.2026), opis silnika, checklista, wzór notatki
   przyklady/          dwa syntetyczne profile-wzory
-  tests/              92 testy + 8 niezależnych weryfikacji wzorów
+  tests/              107 testów + 8 niezależnych weryfikacji wzorów, scenariusz testowy 01
 kompas-finansowy.zip    ten sam folder spakowany do wgrania w Claude
 ```
 
@@ -79,6 +81,10 @@ Testy: `python3 kompas-finansowy/tests/run_tests.py` (Python 3.10+, numpy, matpl
 ## Ważne
 
 Model jest narzędziem do myślenia o scenariuszach, **nie poradą inwestycyjną ani podatkową** (doradztwo inwestycyjne wymaga licencji KNF). Przepisy i limity zmieniają się co roku – skill każe Claude sprawdzać je w internecie przy każdym liczeniu, ale ostateczne decyzje warto skonsultować ze specjalistą.
+
+## Historia zmian
+
+Zobacz [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencja
 

@@ -11,7 +11,11 @@ Profil to zwykły moduł Pythona (albo JSON z tymi samymi kluczami):
     ZRODLA      = {parametr: '[dane: ...] / [szacunek: ...] / [założenie]'} etykiety źródeł (zalecane)
     PROG        = próg przeżycia Monte Carlo wybrany przez osobę, np. 0.85 (opcjonalne, domyślnie 0.88)
     MC          = {...} dodatkowe opcje Monte Carlo: awans_opoznienie, dochod_sd, vol (opcjonalne)
-    WYMAGA_SILNIKA = '10.0'  minimalna wersja silnika; starszy silnik -> czytelny błąd (zalecane)
+    WYMAGA_SILNIKA = '11.0'  minimalna wersja silnika; starszy silnik -> czytelny błąd (zalecane)
+    OPISY_SCENARIUSZY = {nazwa: 'co zakłada'} - opis do raportu (v11, zalecane)
+    SKOKI       = [{kto, rok, wzrost}] skoki dochodu wykryte przy budowie ścieżki (wywiad.py) - blokują liczenie
+    POTWIERDZONE_SKOKI = {rok: 'powód'} albo {('G', rok): 'powód'} - skoki potwierdzone przez osobę
+    ZALOZENIA   = [{tekst, ...}] założenia pokazane osobie przed liczeniem (wywiad.py)
 
 Wzór: przyklady/profil_szablon.py. Profil z danymi osobowymi NIGDY nie trafia do folderu skilla.
 """
@@ -24,7 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fire_pl_engine import __version__ as WERSJA_SILNIKA      # noqa: E402
 
 KLUCZE = ('BAZA', 'SCENARIUSZE', 'WARIANTY', 'ZYCIE', 'SCIEZKI', 'FALLBACK', 'ZRODLA', 'DOM_DZWIGNIE',
-          'PROG', 'MC', 'WYMAGA_SILNIKA')
+          'PROG', 'MC', 'WYMAGA_SILNIKA', 'OPISY_SCENARIUSZY', 'SKOKI', 'POTWIERDZONE_SKOKI', 'ZALOZENIA',
+          'BRUTTO', 'ODPOWIEDZI')
 PROG_DOMYSLNY = 0.88
 
 
@@ -54,6 +59,11 @@ class Profil:
         s.PROG = float(d.get('PROG') or PROG_DOMYSLNY)
         s.MC = dict(d.get('MC') or {})
         s.WYMAGA_SILNIKA = d.get('WYMAGA_SILNIKA')
+        s.OPISY_SCENARIUSZY = dict(d.get('OPISY_SCENARIUSZY') or {})
+        s.SKOKI = d.get('SKOKI')                       # None = profil ręczny (skoki liczone z incK/incG)
+        s.POTWIERDZONE_SKOKI = dict(d.get('POTWIERDZONE_SKOKI') or {})
+        s.ZALOZENIA = list(d.get('ZALOZENIA') or [])
+        s.BRUTTO = dict(d.get('BRUTTO') or {})
         s.zrodlo = zrodlo
         sprawdz_wersje(s.WYMAGA_SILNIKA, zrodlo)
 

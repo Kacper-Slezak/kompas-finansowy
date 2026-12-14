@@ -1,5 +1,5 @@
 """
-fire_pl_engine.py - silnik symulacji FIRE dla polskich realiów (wersja 10.1).
+fire_pl_engine.py - silnik symulacji FIRE dla polskich realiów (wersja 11.0).
 
 Model miesięczny, kwoty w złotych z roku bazowego `start_year` (realnie). Kredyty są stałe nominalnie
 i deflowane ścieżką inflacji. Uruchomienie przykładu: python3 fire_pl_engine.py
@@ -44,12 +44,15 @@ spadek wydatków na emeryturze - `decline_age`, `decline_rate`, `decline_floor`)
 `health_creep_ages`; dzieci: `kid_until`, `kid_flat_help`; część nadwyżki przed zakupem mieszkania na
 emeryturę `flat_fund_share`; limity IKE/IKZE rosnące z płacami `limits_growth`; numer wersji `__version__`),
 v10.1 (test zdolności domu po śmierci partnera liczy dochód tylko od tej daty - wcześniej wypłata z polisy
-finansowała dom spłacany z pensji zmarłego; interaktywny wywiad `wywiad.py`).
+finansowała dom spłacany z pensji zmarłego; interaktywny wywiad `wywiad.py`),
+v11.0 (test wkładu przy mieszkaniu `flat_max_postpone`, cena mieszkania rośnie do zakupu `flat_price_year`,
+kto rodzi `rodzi` i zasiłek kwotowy, ryczałt 14%, parametry guardraila i późnych lat, składniki kosztów
+w wierszach, MC: niepewność partnera, utrata pracy od startu pracy, wiek ruiny).
 """
 import difflib
 import numpy as np
 
-__version__ = '10.1'
+__version__ = '11.0'
 
 # ---------------------------------------------------------------- parametry
 
@@ -72,6 +75,9 @@ DEFAULTS = dict(
     # rodzicielstwo
     births=((2035, 7), (2038, 7), (2041, 7)),
     maternity='b2b_std', mat_uop_factor=0.6, mat_b2b_std=3400, mat_b2b_max=14000, mat_b2b_max_cost=5000,
+    # Kto rodzi (v11): 'G' (partner, jak <= v10) albo 'K'. `maternity` może być też liczbą: kwota zasiłku
+    # netto zł/mies. przez 12 mies. (dochody.zasilek_macierzynski - zależy od formy i etapu ZUS).
+    rodzi='G',
     after_birth_factor=0.8, after_birth_months=24,
     # koszt dziecka (0-3 / 3-7 / 7-19 / 19-24 lat) - srednia krajowa ok. 1 716 zl/mies. [zrodlo: Centrum
     # im. Adama Smitha 2026 wg finwire.pl, 2026-12-13]; wczesniej 2 200/2 000/2 200/2 800 (o 15-65% wiecej).
@@ -100,6 +106,10 @@ DEFAULTS = dict(
     init_IKZE=0.0, init_OKI=0.0, init_cd=0.0,
     # mieszkanie
     buy_flat=True, flat_buy=(2029, 10), flat_price=700000, flat_loan=560000, flat_cash_need=180000, flat_aid=20000,
+    # Rok cen, w których podano flat_price/flat_loan/flat_cash_need (v11). Gdy podany, cena, kredyt i potrzebna
+    # gotówka rosną do dnia zakupu o prop_growth realnie (tak jak dom od house_price_year). None = kwoty już
+    # w cenach z dnia zakupu (jak <= v10).
+    flat_price_year=None,
     flat_rate=0.065, flat_years=30, flat_fees=1000, flat_reno=120000, flat_reno_months=24,
     # jaka część nadwyżki przed zakupem mieszkania idzie na fundusz wkładu (reszta: IKZE/IKE/OKI);
     # 1,0 = cała nadwyżka na wkład (jak <= v9.4)
@@ -110,6 +120,10 @@ DEFAULTS = dict(
     buy_house=True, house=(2040, 7), house_price=1_800_000, house_price_year=2037, house_extra=0.035,
     house_furnish=150000, house_upkeep=3500, house_rate=0.065, house_years=25, prop_growth=0.01,
     house_dti=0.40, house_budget_share=0.95, house_min_down=0.20, house_target_down=0.30, house_max_postpone=8,
+    # Test wkładu przy mieszkaniu (v11): gdy w dniu zakupu brak gotówki na wkład i koszty, zakup przesuwa się
+    # o rok (najwyżej flat_max_postpone razy), a potem plan zostaje przy najmie - bank nie udzieli kredytu bez
+    # wkładu, a dawniej brak pokrywał dług konsumpcyjny. None = jak <= v10 (zakup zawsze w terminie).
+    flat_max_postpone=5,
     house_capex=((15, 80000), (25, 150000), (40, 150000)),
     downsize=None, downsize_upkeep=1500,       # (wiek, cena mieszkania)
     rate_reset_years=5, rate_path=None,        # rate_path: {rok: zmiana stopy} -> przeszacowanie co 5 lat
@@ -162,6 +176,12 @@ DEFAULTS = dict(
     capex=0, capex_years=(2038, 2043),
     # fazy pracy
     rd=0.015, th1=0.45, th2=0.65, gap=48, barista=(0, 0), guardrails=True, freeze_indexation=True,
+    # Guardrail (v11 parametry): gdy portfel spadnie poniżej `guardrail_trigger` szczytu, podróże i hobby
+    # maleją o `guardrail_cut` (dawniej na sztywno 0,8 i 30%).
+    guardrail_trigger=0.8, guardrail_cut=0.3,
+    # Późne lata (v11; dawniej na sztywno: życie -500/-1000 zł, hobby 800/300 zł, zdrowie 900 zł od 65 lat):
+    # ((wiek_od, mnożnik życia, mnożnik hobby), ...) i koszt zdrowia od 65 lat (None = max(health, 900)).
+    late_life=((75, 0.9, 0.55), (85, 0.8, 0.2)), health_65=None,
     # freeze_indexation: regula Guytona-Klingera - w roku, w ktorym dziala guardrail, indeksacja
     # wydatkow (`creep`) jest zamrozona i NIE nadrabia sie pozniej. Bez tego sam guardrail tnie
     # tylko podroze i hobby, a reszta kosztow rosnie dalej, jakby nic sie nie stalo.
@@ -194,7 +214,7 @@ STYL_ZYCIA = {
     'care85': ('opieka po 85. r.ż., zł/mies. na osobę', '4 000-9 500'),
 }
 
-REGIMES = ('uop', 'skala_b2b', 'liniowy', 'ryczalt12', 'ryczalt8_5')
+REGIMES = ('uop', 'skala_b2b', 'liniowy', 'ryczalt12', 'ryczalt14', 'ryczalt8_5')
 # kwoty i stawki, ktore nie moga byc ujemne. UWAGA: `ret`, `bond_ret`, `safe_ret` i `infl` TU NIE SA,
 # bo realny zwrot i realna inflacja moga byc ujemne (stracona dekada, deflacja) - to legalny
 # scenariusz, a Monte Carlo sam generuje ujemne zwroty miesieczne. Pilnuje ich `_STOPY` ponizej.
@@ -247,6 +267,13 @@ def P(**kw):
         raise ValueError('kid_until musi byc w przedziale 18-30 lat')
     if p['partner_death'] is not None and not p['partner']:
         raise ValueError('partner_death wymaga partner=True')
+    if p['rodzi'] not in ('G', 'K'):
+        raise ValueError("rodzi: 'G' (partner) albo 'K' (osoba główna)")
+    m_ = p['maternity']
+    if not (isinstance(m_, (int, float)) and m_ >= 0) and m_ not in ('uop', 'b2b_std', 'b2b_max'):
+        raise ValueError("maternity: 'uop', 'b2b_std', 'b2b_max' albo kwota zasiłku netto zł/mies.")
+    if not 0 < p['guardrail_trigger'] <= 1 or not 0 <= p['guardrail_cut'] < 1:
+        raise ValueError('guardrail_trigger w (0, 1], guardrail_cut w [0, 1)')
     for k in ('pitK', 'pitG'):
         if p[k] and any(not 0 <= v <= 0.5 for v in p[k].values()):
             raise ValueError(f"{k}: krańcowa stawka PIT musi być w przedziale 0-0,5")
@@ -282,7 +309,7 @@ def lk(d, y, mo=12):
 
 def refund_rate(regime, net_month):
     if regime in ('uop', 'skala_b2b'): return 0.32 if net_month * 12 > 90000 else 0.12
-    return {'liniowy': 0.19, 'ryczalt12': 0.12, 'ryczalt8_5': 0.085}[regime]
+    return {'liniowy': 0.19, 'ryczalt12': 0.12, 'ryczalt14': 0.14, 'ryczalt8_5': 0.085}[regime]
 
 
 class Loan:
@@ -321,6 +348,10 @@ class M:
         s.BUY = s.mi(*p['flat_buy']) if p['buy_flat'] else None
         if s.BUY is not None and s.BUY < 0:
             raise ValueError('flat_buy przed start_year - podaj mieszkanie jako już posiadane (init_*)')
+        # wzrost ceny mieszkania od roku cen do zakupu (kredyt i gotówka rosną razem z ceną)
+        s.FG = ((1 + p['prop_growth']) ** ((s.BUY - s.mi(p['flat_price_year'], 6)) / 12)
+                if (s.BUY is not None and p['flat_price_year']) else 1.0)
+        s.flat_abandoned = False; s.flat_postponed = 0
         s.HOUSE = s.mi(*p['house']) if p['buy_house'] else None
         s.house_state = 'planned' if p['buy_house'] else 'none'
         s.house_bought_at = None
@@ -374,6 +405,8 @@ class M:
         if any(b < 0 for b in s.B): w.append('Dzieci urodzone przed start_year: koszty od start_year, bez wydatków jednorazowych.')
         if p['flat_reno_months'] <= 0 and p['flat_reno'] > 0: w.append('flat_reno_months=0: remont płatny jednorazowo przy zakupie.')
         if p['downsize'] and not p['buy_house']: w.append('downsize bez domu - ignorowane.')
+        if p['births'] and not p['partner'] and p['rodzi'] == 'G':
+            w.append("Dzieci bez partnera i rodzi='G': urlop macierzyński nie jest liczony - ustaw rodzi='K', jeśli rodzi osoba główna.")
         if p['partner'] and s.mi(*p['rent_from']) < s.J and lk(p['single_cost'], *s.ym(max(0, s.mi(*p['rent_from'])))) > 0:
             w.append('Przed wspolnymi finansami koszt singla bierze sie z single_cost (all-in, z najmem); parametr rent dotyczy wtedy tylko wariantu partner=False.')
 
@@ -495,13 +528,16 @@ class M:
         elif not s.B or m < s.B[0]: v = t['couple']
         else: v = t['small'] if (m - s.B[0]) / 12 < 7 else t['school']
         if s.dead(m): v *= s.p['death_trav_share']
-        return v / 12 * (0.7 if cut else 1)
+        return v / 12 * ((1 - s.p['guardrail_cut']) if cut else 1)
 
     def other(s, m, phase, cut=False):
         p, a = s.p, s.age(m)
-        lf = p['life'] if a < 75 else p['life'] - 500 if a < 85 else p['life'] - 1000
-        hb = (p['hobby'] if a < 75 else 800 if a < 85 else 300) * (0.7 if cut else 1)
-        hl = p['health'] if a < 65 else 900
+        ml, mh = 1.0, 1.0
+        for (od, l_, h_) in p['late_life']:
+            if a >= od: ml, mh = l_, h_
+        lf = p['life'] * ml
+        hb = p['hobby'] * mh * ((1 - p['guardrail_cut']) if cut else 1)
+        hl = p['health'] if a < 65 else (p['health_65'] if p['health_65'] is not None else max(p['health'], 900))
         ds = p['death_cost_share'] if s.dead(m) else 1.0                 # gospodarstwo jednoosobowe
         hl *= ds
         care = (a >= 85) + (p['partner'] and not s.dead(m) and s.page(m) >= 85)
@@ -524,7 +560,7 @@ class M:
 
     def flat_value(s, m):
         p = s.p
-        return p['flat_price'] * (1 + p['prop_growth']) ** ((m - s.BUY) / 12)
+        return p['flat_price'] * s.FG * (1 + p['prop_growth']) ** ((m - s.BUY) / 12)
 
     def rent_at(s, m):
         y, mo = s.ym(m); r = s.p['rent']
@@ -541,7 +577,8 @@ class M:
         # a nie czynsz wlasnego mieszkania - inaczej NEED w latach najmu jest zanizony
         if m < s.mi(*p['rent_from']): return 0.0 if p['buy_flat'] else s.rent_at(m) * s.fc(m)
         if s.BUY is not None and m >= s.BUY: return p['flat_fees'] * s.fc(m)
-        return (s.rent_at(m) if (s.BUY is not None or not p['buy_flat']) else p['flat_fees']) * s.fc(m)
+        return (s.rent_at(m) if (s.BUY is not None or not p['buy_flat'] or s.flat_abandoned)
+                else p['flat_fees']) * s.fc(m)
 
     def pens(s, m):
         p = s.p
@@ -567,20 +604,33 @@ class M:
             if w == who and a <= m < a + n: f = min(f, fac)
         return f
 
+    def _rodzi(s, m, g, who):
+        """Dochód osoby, która rodzi (parametr `rodzi`), w roku urlopu i po nim; None = bez zmian."""
+        p = s.p
+        if p['rodzi'] != who or not s.B: return None
+        if any(b <= m < b + 12 for b in s.B):            # urlop (nakładające się ciąże liczone raz)
+            mt = p['maternity']
+            if isinstance(mt, (int, float)) and not isinstance(mt, bool): return float(mt)
+            if mt == 'uop': return g * p['mat_uop_factor'] * s.shock(m, who)
+            return min(g, p['mat_b2b_std'] if mt == 'b2b_std' else p['mat_b2b_max']) if g > 0 else \
+                (p['mat_b2b_std'] if mt == 'b2b_std' else p['mat_b2b_max'])
+        if any(b + 12 <= m < b + 12 + p['after_birth_months'] for b in s.B):
+            return g * p['after_birth_factor'] * s.shock(m, who)
+        return None
+
     def her(s, m):
         p = s.p; y, mo = s.ym(m)
         if not p['partner'] or m < s.J or s.dead(m): return 0.0
         g = lk(p['incG'], y, mo)
-        if any(b <= m < b + 12 for b in s.B):            # urlop (nakładające się ciąże liczone raz)
-            if p['maternity'] == 'uop': return g * p['mat_uop_factor'] * s.shock(m, 'G')
-            return min(g, p['mat_b2b_std'] if p['maternity'] == 'b2b_std' else p['mat_b2b_max'])
-        if any(b + 12 <= m < b + 12 + p['after_birth_months'] for b in s.B): g *= p['after_birth_factor']
-        return g * s.shock(m, 'G')
+        r = s._rodzi(m, g, 'G')
+        return r if r is not None else g * s.shock(m, 'G')
 
     def kac(s, m):
         y, mo = s.ym(m)
         b = s.p['boost']; extra = b[1] if (b and b[0][0] <= y < b[0][1]) else 0
-        return (lk(s.p['incK'], y, mo) + extra) * s.shock(m, 'K')
+        g = lk(s.p['incK'], y, mo) + extra
+        r = s._rodzi(m, g, 'K')
+        return r if r is not None else g * s.shock(m, 'K')
 
     def regime(s, who, m):
         y, mo = s.ym(m)
@@ -665,9 +715,22 @@ class M:
             rr = w * eq + (1 - w) * bd - p['ter'] / 12
             move = 0.0
             # --- zakup mieszkania
+            if s.BUY is not None and m == s.BUY and p['flat_max_postpone'] is not None:
+                need0 = p['flat_cash_need'] * s.FG - p['flat_aid'] + p['move_cost'] + \
+                    (p['flat_reno'] if p['flat_reno_months'] <= 0 else 0)
+                dost = b['F'] + b['T'] + b['OKI'] + b['IKE'] + max(0.0, b['R'] - 3 * s.other(m, phase)) - cd
+                if dost < need0:
+                    if s.flat_postponed < p['flat_max_postpone'] and m + 12 < N:
+                        s.BUY += 12; s.flat_postponed += 1; ev['mieszkanie_przesuniete'] = s.flat_postponed
+                        s.FG *= (1 + p['prop_growth'])
+                        ev['mieszkanie_test'] = dict(rok=y, potrzeba=round(need0), dostepne=round(dost))
+                    else:
+                        ev['mieszkanie_porzucone'] = (a, y, mo); s.BUY = None; s.flat_abandoned = True
+                        s.warnings.append(f'Mieszkanie: brak wkładu własnego do {y} r. (dostępne {dost:,.0f} zł z potrzebnych {need0:,.0f} zł) - '.replace(',', ' ')
+                                          + 'plan zostaje przy najmie. Zmień cenę, termin albo wydatki.')
             if s.BUY is not None and m == s.BUY:
-                flat = True; FL = Loan(p['flat_loan'] * defl[m], p['flat_rate'], 12 * p['flat_years'], m)
-                need = p['flat_cash_need'] - p['flat_aid'] + p['move_cost']
+                flat = True; FL = Loan(p['flat_loan'] * s.FG * defl[m], p['flat_rate'], 12 * p['flat_years'], m)
+                need = p['flat_cash_need'] * s.FG - p['flat_aid'] + p['move_cost']
                 if p['flat_reno_months'] <= 0: need += p['flat_reno']
                 for k in ('F', 'T', 'R', 'OKI', 'IKE'):
                     need -= sell(k, need, m, a)
@@ -784,7 +847,7 @@ class M:
                 housing += (RL.pay / defl[m] if RL.bal > 0 else 0) + (p['flat_fees'] * s.fc(m) if s.students(m) else 0)
             reno = (p['flat_reno'] / p['flat_reno_months']
                     if (p['flat_reno_months'] > 0 and s.BUY is not None and s.BUY < m <= s.BUY + p['flat_reno_months']) else 0)
-            cut = p['guardrails'] and phase == 3 and inv < 0.8 * peak
+            cut = p['guardrails'] and phase == 3 and inv < p['guardrail_trigger'] * peak
             if cut and p['freeze_indexation'] and mo == 12:
                 s.frozen += 1       # rok pod guardrailem: indeksacja wydatkow sie nie nalicza
             if m < s.J and p['partner']:
@@ -806,6 +869,13 @@ class M:
             if mo == 4: inc += refund_due; refund_due = 0.0
             sur = inc - cost
             acc['inc'] += inc; acc['cost'] += cost
+            if log:      # składniki kosztów do tabeli „koszty w fazach” (analizy.koszty_fazy)
+                sk = dict(mieszkanie=housing + reno, dzieci=s.KIDS[m] - s.BEN[m] + s.KF[m], auta=s.CARS[m],
+                          podroze=s.travel(m, phase, cut), jednorazowe=s.EXTRA[m] + s.HCAP[m])
+                if m < s.J and p['partner']:
+                    sk.update(auta=0.0, podroze=0.0, mieszkanie=0.0 if (housing == 0 or renting) else sk['mieszkanie'])
+                sk['zycie_i_zdrowie'] = cost - sum(sk.values())
+                for k_, v_ in sk.items(): acc[k_] = acc.get(k_, 0.0) + v_
             for k in ('T', 'IKE', 'IKZE', 'OKI'): b[k] *= 1 + rr
             b['R'] *= 1 + p['safe_ret'] / 12; b['F'] *= 1 + p['safe_ret'] / 12
             if ruin_at is None: cd *= 1 + p['cd_rate'] / 12   # po ruinie odsetki nie są już modelowane
@@ -878,7 +948,9 @@ class M:
                 rows.append(dict(y=y, age=a, inc=round(acc['inc']), cost=round(acc['cost']), sur=round(acc['inc'] - acc['cost']),
                                  inv=round(inv), R=round(b['R']), F=round(b['F']), debt=round(debt), cd=round(cd),
                                  prop=round(prop), net_after_tax=round(net_at), net_total=round(net_at + prop),
-                                 phase=phase, hole=round(hole)))
+                                 phase=phase, hole=round(hole),
+                                 **({'skl': {k_: round(v_) for k_, v_ in acc.items() if k_ not in ('inc', 'cost')}}
+                                    if log else {})))
                 acc = dict(inc=0.0, cost=0.0)
         s.ev = ev; s.rows = rows; s.L = L; s.kx = kx; s.hole = hole; s.hole_post = hole_post
         s.max_cd = max_cd; s.cd_end = cd; s.cd_at_exit = cd_at_exit; s.ruin_at = ruin_at
@@ -902,7 +974,8 @@ def _przesun_sciezke(d, mies, start_year):
 
 def monte_carlo(kw, n=300, mu=None, vol=0.12, bond_vol=0.05, seed=1, burnout_p=0.25, burnout_ages=(35, 57),
                 job_loss_p=0.04, bear_job_loss_p=0.15, infl_sd=0.01, infl_shock_p=0.05, infl_shock=0.06,
-                rate_beta=0.8, awans_opoznienie=None, dochod_sd=0.0):
+                rate_beta=0.8, awans_opoznienie=None, dochod_sd=0.0, awans_opoznienie_G=None, dochod_sd_G=0.0,
+                zwroc_szoki=False):
     """Losuje zwroty akcji i obligacji, inflację (z szokami) i stopy kredytów, utratę pracy (skorelowaną z bessą)
     i wypalenie. Zwraca rozkład wieku odejścia, przeżycie po odejściu, czystość ścieżki i dług konsumpcyjny.
 
@@ -911,15 +984,23 @@ def monte_carlo(kw, n=300, mu=None, vol=0.12, bond_vol=0.05, seed=1, burnout_p=0
                        losowaniu wszystkie zmiany ścieżki dochodu osoby K (incK, pitK, taxK) po pierwszej
                        przesuwają się o wylosowaną liczbę miesięcy (awanse przychodzą później);
     dochod_sd        - odchylenie standardowe poziomu dochodu K od planu (np. 0.1 = +-10%), losowane raz
-                       na ścieżkę i stosowane od drugiego roku (pierwszy rok to znana pensja), w granicach 0,6-1,6."""
+                       na ścieżkę i stosowane od drugiego roku (pierwszy rok to znana pensja), w granicach 0,6-1,6.
+    awans_opoznienie_G, dochod_sd_G - to samo dla partnera (incG, pitG, taxG) - v11.
+    Utrata pracy jest losowana dopiero od pierwszego miesiąca z dochodem danej osoby (v11: wcześniej także
+    w latach nauki, gdy dochód i tak wynosił 0). Wynik zawiera też wiek ruiny (ruin_age_p50, ruin_po_85)."""
     rng = np.random.default_rng(seed)
     if awans_opoznienie:
         s_ = sum(awans_opoznienie.values())
         if abs(s_ - 1) > 1e-6: raise ValueError(f'awans_opoznienie: prawdopodobieństwa sumują się do {s_}, nie 1')
-    if dochod_sd < 0: raise ValueError('dochod_sd nie może być ujemne')
+    if awans_opoznienie_G:
+        s_ = sum(awans_opoznienie_G.values())
+        if abs(s_ - 1) > 1e-6: raise ValueError(f'awans_opoznienie_G: prawdopodobieństwa sumują się do {s_}, nie 1')
+    if dochod_sd < 0 or dochod_sd_G < 0: raise ValueError('dochod_sd nie może być ujemne')
     p0 = P(**kw); base = M(p0); N = base.N; out = []
     mu = p0['ret'] if mu is None else mu
     y0 = p0['start_year']; years = range(y0, y0 + N // 12 + 1)
+    s0K = next((m for m in range(N) if base.kac(m) > 0), N)                 # start pracy K
+    s0G = next((m for m in range(base.J, N) if base.her(m) > 0), N) if p0['partner'] else N
     for _ in range(n):
         r = rng.normal(np.log(1 + mu) / 12, vol / np.sqrt(12), size=N)
         br = rng.normal(np.log(1 + p0['bond_ret']) / 12, bond_vol / np.sqrt(12), size=N)
@@ -938,26 +1019,31 @@ def monte_carlo(kw, n=300, mu=None, vol=0.12, bond_vol=0.05, seed=1, burnout_p=0
             if i0 + 12 > N or base.age(i0) >= 65: break
             ann = np.exp(r[i0:i0 + 12].sum()) - 1
             pr = bear_job_loss_p if ann < -0.10 else job_loss_p
-            if rng.random() < pr: shocks.append((base.mi(y, int(rng.integers(1, 13))), 6, 'K', 0.0))
-            if p0['partner'] and base.mi(y) >= base.J and rng.random() < pr * 0.7:
-                shocks.append((base.mi(y, int(rng.integers(1, 13))), 6, 'G', 0.0))
+            if rng.random() < pr and i0 + 12 > s0K:
+                shocks.append((max(s0K, base.mi(y, int(rng.integers(1, 13)))), 6, 'K', 0.0))
+            if p0['partner'] and i0 + 12 > s0G and rng.random() < pr * 0.7:
+                shocks.append((max(s0G, base.mi(y, int(rng.integers(1, 13)))), 6, 'G', 0.0))
         if rng.random() < burnout_p:
             by = p0['birth_year'] + int(rng.integers(burnout_ages[0], burnout_ages[1] + 1))
             shocks.append((base.mi(by), 10 ** 6, 'K', 0.8))
         k2 = dict(kw); k2.update(shocks=tuple(shocks), infl_path=infl, rate_path=rates)
-        if awans_opoznienie:
-            d = rng.choice(list(awans_opoznienie), p=list(awans_opoznienie.values()))
-            for kk in ('incK', 'pitK', 'taxK'):
-                if p0[kk]: k2[kk] = _przesun_sciezke(p0[kk], d, y0)
-        if dochod_sd:
-            f = float(np.clip(rng.normal(1.0, dochod_sd), 0.6, 1.6))
-            k2['incK'] = {k: (v if (k[0] if isinstance(k, tuple) else k) <= y0 else v * f)
-                          for k, v in (k2.get('incK') or p0['incK']).items()}
+        for kto, ao, sd in (('K', awans_opoznienie, dochod_sd), ('G', awans_opoznienie_G, dochod_sd_G)):
+            if kto == 'G' and not p0['partner']: continue
+            if ao:
+                d = rng.choice(list(ao), p=list(ao.values()))
+                for kk in ('inc' + kto, 'pit' + kto, 'tax' + kto):
+                    if p0[kk]: k2[kk] = _przesun_sciezke(k2.get(kk) or p0[kk], d, y0)
+            if sd:
+                f = float(np.clip(rng.normal(1.0, sd), 0.6, 1.6))
+                k2['inc' + kto] = {k: (v if (k[0] if isinstance(k, tuple) else k) <= y0 else v * f)
+                                   for k, v in (k2.get('inc' + kto) or p0['inc' + kto]).items()}
         m = M(P(**k2), rets=np.exp(r) - 1, brets=np.exp(br) - 1).run()
         r85 = next((x for x in m.rows if x['age'] == 85), None)
         out.append(dict(age=m.ev.get('K_koniec', (None,))[0], clean=m.hole == 0, post_ok=m.hole_post == 0,
                         hole=m.hole, max_cd=m.max_cd, cd_exit=m.cd_at_exit or 0.0, ruin=m.ruin_at is not None,
-                        osz85=(r85['R'] + r85['F'] + r85['inv'] - r85['cd']) if r85 else None))
+                        ruin_age=m.ruin_at[0] if m.ruin_at else None,
+                        osz85=(r85['R'] + r85['F'] + r85['inv'] - r85['cd']) if r85 else None,
+                        szoki=tuple(shocks) if zwroc_szoki else None))
     ages = [o['age'] for o in out if o['age'] is not None]
     exited = [o for o in out if o['age'] is not None]
     q = (lambda x: round(float(np.percentile(ages, x)), 1)) if ages else (lambda x: None)
@@ -969,10 +1055,14 @@ def monte_carlo(kw, n=300, mu=None, vol=0.12, bond_vol=0.05, seed=1, burnout_p=0
                 hole_p50=float(np.median(holes)) if holes else 0.0,
                 max_cd_p90=float(np.percentile([o['max_cd'] for o in out], 90)),
                 ruin_share=sum(o['ruin'] for o in out) / n,
+                # w jakim wieku zaczyna się ruina: późna (po 85 l.) to inne ryzyko niż w wieku 60 lat
+                ruin_age_p50=float(np.median(ra)) if (ra := [o['ruin_age'] for o in out if o['ruin_age']]) else None,
+                ruin_po_85=(sum(1 for x in ra if x >= 85) / len(ra)) if ra else None,
                 # oszczędności (płynne, minus dług konsumpcyjny) w wieku 85 lat: ile kapitału zostaje niewykorzystane
                 osz85_p50=float(np.median(o85)) if (o85 := [o['osz85'] for o in out if o['osz85'] is not None]) else None,
                 osz85_p10=float(np.percentile(o85, 10)) if o85 else None,
-                cd_at_exit_share=sum(o['cd_exit'] > 0 for o in exited) / max(1, len(exited)))
+                cd_at_exit_share=sum(o['cd_exit'] > 0 for o in exited) / max(1, len(exited)),
+                **({'szoki': [o['szoki'] for o in out]} if zwroc_szoki else {}))
 
 
 if __name__ == '__main__':

@@ -113,6 +113,7 @@ def scenariusze(pr, n=300, druk=True):
         out[nazwa] = dict(ev=m.ev, hole=m.hole, max_cd=m.max_cd, ruin=m.ruin_at, mc=mc, warnings=m.warnings)
         if druk:
             e = m.ev
+            if nazwa in pr.OPISY_SCENARIUSZY: print(f"{nazwa:16s} ({pr.OPISY_SCENARIUSZY[nazwa]})")
             print(f"{nazwa:16s} 4/5 {e.get('4/5')}  cykl {e.get('cykl')}  koniec pracy {e.get('K_koniec')}  "
                   f"dom {e.get('dom') or e.get('dom_porzucony', '-')}")
             print(f"{'':16s} dziura {m.hole:,.0f} zł  maks. dług {m.max_cd:,.0f} zł  ruina {m.ruin_at}")
@@ -120,6 +121,18 @@ def scenariusze(pr, n=300, druk=True):
             if mc: print(f"{'':16s} MC n={n}: {_mc_txt(mc)}")
             for w in m.warnings: print(f"{'':16s} ! {w}")
     return out
+
+
+def _zakupy(m):
+    """Krótki opis zakupów w przebiegu: wariant, który zmienia decyzję o zakupie, zmienia też wiek odejścia
+    (np. niższe wydatki -> jest wkład -> zakup -> dłuższa praca). Bez tej kolumny dźwignie mylą."""
+    e = m.ev; t = []
+    if m.p['buy_flat'] and m.BUY is not None:
+        t.append(f"mieszkanie {m.ym(m.BUY)[0]}")
+    else:
+        t.append('mieszkanie: najem')
+    t.append(f"dom {e['dom'][1]}" if e.get('dom') else 'bez domu')
+    return ', '.join(t) or '-'
 
 
 def tornado(pr, druk=True):
@@ -132,7 +145,7 @@ def tornado(pr, druk=True):
     for nazwa, kw in pr.WARIANTY.items():
         m = licz(pr, kw); k = miesiac_odejscia(m)
         out.append(dict(nazwa=nazwa, wiek=wiek(m), dmies=None if (k is None or k0 is None) else k - k0,
-                        d1=wiersz(m, h1) - r0, d2=wiersz(m, h2) - d0))
+                        d1=wiersz(m, h1) - r0, d2=wiersz(m, h2) - d0, zakupy=_zakupy(m)))
     out.sort(key=lambda t: -t['d1'])
     if druk:
         print(f"baza: koniec pracy {baza.ev.get('K_koniec')}, majątek {h1}: {r0:,.0f} zł, {h2}: {d0:,.0f} zł")
@@ -317,7 +330,9 @@ def ryzyko(pr, n=200, druk=True):
     zm = [(v, mc_profil(pr, pr.BAZA, n, vol=v)) for v in (0.10, 0.12, 0.15, 0.18)]
     zdr = (0.0, 0.01, 0.02); siatka = {}
     for ret in (p['ret'] - 0.01, p['ret'], p['ret'] + 0.01):
-        siatka[ret] = [wiek(M(P(**{**pr.BAZA, 'ret': ret, 'health_creep': hc})).run()) for hc in zdr]
+        # health_creep_ages=None, bo inaczej stopa zależna od wieku nadpisuje health_creep (błąd do v10.1)
+        siatka[ret] = [wiek(M(P(**{**pr.BAZA, 'ret': ret, 'health_creep': hc, 'health_creep_ages': None})).run())
+                       for hc in zdr]
     if druk:
         print(LINIA)
         print(f"1. Kolejność zwrotów: zła dekada -2% realnie zamiast {p['ret']:.1%}. Baza: odejście {ke}, "
@@ -441,6 +456,67 @@ def _tabela(naglowki, wiersze):
     return '\n'.join(lin)
 
 
+CO_UWZGLEDNIA = """### Co model uwzględnia, a czego nie
+
+| Uwzględnia | Poza modelem |
+|---|---|
+| PIT (skala, liniowy, ryczałt 8,5/12/14%, ulga dla młodych), ZUS i składkę zdrowotną, etapy ZUS działalności | danina solidarnościowa, podatki od spadków i darowizn |
+| inflację: wszystkie kwoty w dzisiejszych złotych (realnie); szybciej od inflacji: zdrowie (wybór), opcjonalnie opłaty mieszkaniowe (`fees_creep`) i ceny nieruchomości (`prop_growth`) | kursy walut, inwestycje w walutach obcych |
+| IKE, IKZE (zwrot PIT), OKI, podatek Belki, limity rosnące z płacami | IP Box, ulgi B+R, specyficzne ulgi branżowe |
+| kredyt hipoteczny (DSTI, LTV, test wkładu), nadpłaty, wzrost cen nieruchomości | rozwód, podział majątku, spadki |
+| 800+, ulgę prorodzinną, urlop macierzyński (etat, działalność - etap ZUS), koszty dzieci do `kid_until` | szczegółowe koszty edukacji prywatnej |
+| emeryturę z ZUS ze składek, rentę wdowią, koszty po śmierci partnera | KRUS, emerytury mundurowe i pomostowe |
+| utratę pracy, wypalenie, szoki inflacji, złe dekady na giełdzie (Monte Carlo) | wojna, zmiana ustroju emerytalnego |"""
+
+SLOWNICZEK = """### Słowniczek
+
+- **Koniec pełnej pracy** - pierwszy miesiąc, w którym kapitał pokrywa wszystkie przyszłe wydatki (z emeryturą z ZUS) przy założonej stopie dyskonta `rd`.
+- **4/5** i **cykl** - wcześniejsze etapy: praca na 4/5 etatu i praca z przerwami (część roku), gdy kapitał wystarcza na dopłatę do niższego dochodu.
+- **p10 / p50 / p90** - z 100 losowań: 10% kończy pracę wcześniej niż p10, połowa przed p50, 90% przed p90.
+- **Przeżycie kapitału** - odsetek losowań, w których po odejściu z pracy pieniędzy wystarcza do końca horyzontu (100 lat).
+- **Bez dziury** - odsetek losowań bez żadnego miesiąca, w którym zabrakło gotówki (nawet przejściowo).
+- **Ruina** - dług konsumpcyjny większy niż 24 miesiące kosztów; od tego momentu ścieżka nie ma sensu finansowo. „Mediana wieku ruiny” mówi, czy to problem młodości (zakup ponad siły) czy starości (koszty opieki).
+- **rd** - realna stopa dyskonta przy liczeniu kapitału potrzebnego do odejścia; niższa = ostrożniej (dłuższa praca, więcej zostaje na koniec). Dobierana do progu przeżycia, który wybiera osoba.
+- **Lata wydatków** - oszczędności podzielone przez roczne koszty; nieruchomość się nie liczy, bo nie płaci rachunków.
+- **Dlaczego mediana zostawia miliony** - próg odejścia chroni przed złymi scenariuszami (10-20% najgorszych losowań), więc w typowym losowaniu kapitał rośnie dalej. Niższy próg przeżycia albo guardrails (cięcie podróży i hobby w złych latach) skracają pracę kosztem ryzyka."""
+
+
+def _skad(pr, m, mc, glowny):
+    """Jedno zdanie na liczbę wyniku: skąd się bierze i od czego najbardziej zależy (top dźwignie)."""
+    out = []
+    try:
+        tr = [x for x in tornado(pr, druk=False) if x['dmies'] is not None]
+        top = sorted(tr, key=lambda x: -abs(x['dmies']))[:3]
+        dz = ', '.join(f"{x['nazwa'].replace('_', ' ')} ({x['dmies']:+d} mies.)" for x in top)
+    except Exception:
+        dz = ''
+    e = m.ev; p = m.p
+    if e.get('K_koniec'):
+        out.append(f"- **Koniec pełnej pracy {_kiedy(e['K_koniec'])}** ({glowny}): moment, gdy kapitał "
+                   f"{_zl(e.get('kapital_przy_odejsciu'))} zł pokrywa przyszłe wydatki z emeryturą z ZUS "
+                   f"{_zl(p['pensK'])} zł/mies. od {p['pensK_age']} lat. Najbardziej zależy od: {dz or 'dochodu i kosztów'}.")
+    if mc:
+        out.append(f"- **Monte Carlo p50 = {_l(mc['p50'])} l.**, przeżycie {mc['survival']:.0%}: {mc['n']} losowań zwrotów, "
+                   "inflacji, utraty pracy i wypalenia" + (", z niepewnymi awansami" if pr.MC else '') +
+                   f"; próg przeżycia wybrany przez osobę: {pr.PROG:.0%}.")
+    if p['buy_flat'] or e.get('mieszkanie_porzucone'):
+        if e.get('mieszkanie_porzucone'):
+            mt_ = e.get('mieszkanie_test') or {}
+            out.append(f"- **Mieszkanie**: test wkładu nie przeszedł do {e['mieszkanie_porzucone'][1]} r. "
+                       f"(ostatnio potrzeba {_zl(mt_.get('potrzeba'))} zł, dostępne {_zl(mt_.get('dostepne'))} zł); "
+                       "bank nie da kredytu bez wkładu, więc plan zostaje przy najmie.")
+        else:
+            out.append(f"- **Mieszkanie**: cena {_zl(p['flat_price'] * m.FG)} zł w dniu zakupu (ceny "
+                       f"{p['flat_price_year'] or 'z dnia zakupu'} + wzrost {p['prop_growth']:.0%} rocznie), wkład "
+                       f"i koszty {_zl(p['flat_cash_need'] * m.FG)} zł.")
+    if e.get('dom'):
+        out.append(f"- **Dom {_kiedy(e['dom'])}**: pierwszy rok, w którym przechodzi test LTV, DSTI i budżetu; kredyt {_zl(e['dom'][3])} zł.")
+    elif e.get('dom_porzucony'):
+        out.append(f"- **Dom nie kupiony**: ostatni test ({e.get('dom_test', {}).get('oblany', '-')}) nie przeszedł.")
+    out.append(f"- **Emerytura z ZUS {_zl(p['pensK'])} zł netto**: {pr.ZRODLA.get('pensK', 'z profilu (bez etykiety)')}.")
+    return out
+
+
 def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
     """Tabele do notatki wygenerowane z wyników (bez przepisywania liczb ręcznie). Notatkę uzupełnia się
     o streszczenie, wnioski i pytania; tabel nie edytuje się ręcznie - przy zmianie profilu generuje się
@@ -453,6 +529,16 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
     ms = {k: licz(pr, kw) for k, kw in pr.SCENARIUSZE.items()}
     T = [f"<!-- wygenerowane: analizy.py raport, silnik {wersja}, {datetime.date.today().isoformat()}, "
          f"Monte Carlo n={n}; tabel nie poprawia się ręcznie -->", '']
+    # 0. co zakłada każdy scenariusz (E18)
+    domysl = {'ostrożny': 'niższa i wolniejsza ścieżka dochodu, zwrot 3% realnie',
+              'realistyczny': 'ścieżka dochodu z profilu, zwrot 4% realnie',
+              'ambitny': 'wyższa ścieżka dochodu (np. działalność, szybsze awanse), zwrot 5% realnie',
+              'pakiet': 'kilka dźwigni naraz (tańszy dom, niższe koszty)'}
+    T += ['### Scenariusze - co zakładają', '',
+          _tabela(['scenariusz', 'założenia'],
+                  [[k, pr.OPISY_SCENARIUSZY.get(k) or next((v for kk, v in domysl.items() if kk in k),
+                                                           'zmiany: ' + ', '.join(sorted(kw)) if kw else 'profil bazowy')]
+                   for k, kw in pr.SCENARIUSZE.items()]), '']
     # 1. najważniejsze liczby
     nag = [''] + [f"**{k}**" if k == glowny else k for k in pr.SCENARIUSZE]
     def w(etykieta, f):
@@ -460,6 +546,14 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
     rows = [w('koniec pełnej pracy', lambda k: _kiedy(ms[k].ev.get('K_koniec'))),
             w('4/5 etatu od', lambda k: _kiedy(ms[k].ev.get('4/5'))),
             w('cykl (praca z przerwami) od', lambda k: _kiedy(ms[k].ev.get('cykl')))]
+    if any(P(**{**pr.BAZA, **kw})['buy_flat'] for kw in pr.SCENARIUSZE.values()):
+        def mieszk(k):
+            e = ms[k].ev
+            if 'mieszkanie_porzucone' in e: return f"brak wkładu do {e['mieszkanie_porzucone'][1]} r. - najem"
+            if ms[k].BUY is None: return '-'
+            y_, mo_ = ms[k].ym(ms[k].BUY)
+            return f"{mo_:02d}.{y_}" + (f" (przesunięte o {e['mieszkanie_przesuniete']} l.)" if 'mieszkanie_przesuniete' in e else '')
+        rows.append(w('mieszkanie (zakup)', mieszk))
     if any(P(**{**pr.BAZA, **kw})['buy_house'] for kw in pr.SCENARIUSZE.values()):
         rows.append(w('dom (kredyt)', lambda k: (f"{_kiedy(ms[k].ev['dom'])}, {_zl(ms[k].ev['dom'][3])} zł"
                                                   if 'dom' in ms[k].ev else ('nie kupiony' if 'dom_porzucony' in ms[k].ev else '-'))))
@@ -467,7 +561,8 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
         rows += [w('MC: wiek odejścia p10 / p50 / p90', lambda k: f"{_l(sc[k]['mc']['p10'])} / {_l(sc[k]['mc']['p50'])} / {_l(sc[k]['mc']['p90'])}"),
                  w('przeżycie kapitału do końca horyzontu', lambda k: f"{sc[k]['mc']['survival']:.0%}"),
                  w('bez dziury w płynności', lambda k: f"{sc[k]['mc']['no_hole']:.0%}"),
-                 w('ruina', lambda k: f"{sc[k]['mc']['ruin_share']:.0%}"),
+                 w('ruina (mediana wieku ruiny)', lambda k: f"{sc[k]['mc']['ruin_share']:.0%}" + (
+                     f" ({_l(sc[k]['mc']['ruin_age_p50'])} l.)" if sc[k]['mc'].get('ruin_age_p50') else '')),
                  w('dług konsumpcyjny p90', lambda k: f"{_zl(sc[k]['mc']['max_cd_p90'])} zł")]
     rows += [w(f'majątek razem w {h10} r.', lambda k: f"{_zl(wiersz(ms[k], h10))} zł"),
              w('dziura w płynności (bez losowania)', lambda k: f"{_zl(ms[k].hole)} zł")]
@@ -487,6 +582,17 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
               (f"; mediana z losowań: {_zl(med)} zł ({med / nd['koszty']:.0f} lat wydatków)" if med else '') +
               ". To skutek progu przeżycia i ostrożnych założeń, nie cel planu - tabela progów pokazuje, "
               "ile krócej można pracować przy większym ryzyku.", '']
+    # 2b. koszty w fazach (D17)
+    kf = koszty_fazy(pr, pr.SCENARIUSZE[glowny])
+    if kf:
+        kol = ['mieszkanie', 'dzieci', 'auta', 'podroze', 'zycie_i_zdrowie', 'jednorazowe']
+        T += [f'### Koszty w fazach ({glowny}, zł/mies. średnio, ceny dzisiejsze)', '',
+              _tabela(['faza', 'lata', 'wiek', 'mieszkanie', 'dzieci', 'auta', 'podróże', 'życie i zdrowie',
+                       'jednorazowe', 'razem'],
+                      [[x['faza'], f"{x['od']}-{x['do']}", x['wiek']] + [_zl(x.get(k, 0)) for k in kol] + [_zl(x['razem'])]
+                       for x in kf]), '',
+              '„Życie i zdrowie” obejmuje też składki NFZ po pracy i rozliczenie składki zdrowotnej; spadek na '
+              'starość wynika z parametrów decline_age i late_life, koniec kosztów dzieci z kid_until.', '']
     # 3. prognoza
     pg = prognoza(pr, druk=False)
     T += ['### Prognoza: majątek razem | najniższe saldo gotówki w roku', '',
@@ -495,10 +601,13 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
     # 4. dźwignie
     if pr.WARIANTY:
         tr = sorted(tornado(pr, druk=False), key=lambda x: (x['dmies'] is None, x['dmies'] or 0))
+        b0 = _zakupy(licz(pr))
         T += [f'### Dźwignie (jedno założenie naraz, {glowny if glowny == "realistyczny" else "baza"})', '',
-              _tabela(['wariant', 'koniec pracy', 'Δ mies.', f'Δ majątek {h10}'],
+              f'Baza: {b0}. Wariant, który zmienia decyzję o zakupie, zmienia też wiek odejścia (kolumna „zakupy”).', '',
+              _tabela(['wariant', 'koniec pracy', 'Δ mies.', f'Δ majątek {h10}', 'zakupy'],
                       [[x['nazwa'].replace('_', ' '), x['wiek'] if x['wiek'] is not None else '-',
-                        '-' if x['dmies'] is None else f"{x['dmies']:+d}", _zlz(x['d1'])] for x in tr]), '']
+                        '-' if x['dmies'] is None else f"{x['dmies']:+d}", _zlz(x['d1']),
+                        x['zakupy'] + (' (zmiana)' if x['zakupy'] != b0 else '')] for x in tr]), '']
     # 5. życie
     if pr.ZYCIE:
         zy = zycie(pr, druk=False); w0 = wiek(licz(pr))
@@ -518,10 +627,11 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
     if z_progami and n:
         pp = progi(pr, n, druk=False)
         T += ['### Próg przeżycia Monte Carlo (wybór osoby)', '',
-              _tabela(['próg', 'rd', 'koniec pracy', 'MC p50', 'przeżycie', 'ruina', 'oszczędności w wieku 85 (mediana MC)'],
+              _tabela(['próg', 'rd', 'koniec pracy', 'MC p50', 'przeżycie', 'ruina (mediana wieku)', 'oszczędności w wieku 85 (mediana MC)'],
                       [[f"{x['prog']:.0%}", '-', 'nieosiągalny', '', '', '', ''] if x['rd'] is None else
                        [f"{x['prog']:.0%}", f"{x['rd']:.2%}".replace('.', ','), _kiedy(x['ev']), _l(x['mc']['p50']),
-                        f"{x['mc']['survival']:.0%}", f"{x['mc']['ruin_share']:.0%}",
+                        f"{x['mc']['survival']:.0%}", f"{x['mc']['ruin_share']:.0%}" + (
+                            f" ({_l(x['mc']['ruin_age_p50'])} l.)" if x['mc'].get('ruin_age_p50') else ''),
                         f"{_zl(x['osz85'])} zł ({(x['lata85'] or 0):.0f} lat wydatków)"] for x in pp]), '']
     # 8. ryzyko
     if n:
@@ -546,11 +656,20 @@ def raport(pr, n=300, plik=None, glowny=None, z_progami=False, druk=True):
         T += ['### Ostrzeżenia z modelu', '']
         T += [f"- {x}" for x in ostrz]
         if q['do_pytania']:
+            def _kr(v):
+                s_ = str(v); return s_ if len(s_) <= 40 else s_[:37] + '...'
             T.append(f"- Niepotwierdzone koszty stylu życia ({len(q['do_pytania'])}): " +
-                     ', '.join(f"{x['param']} = {x['wartosc']}" for x in q['do_pytania']) + '.')
+                     ', '.join(f"{x['param']} = {_kr(x['wartosc'])}" for x in q['do_pytania']) + '.')
         for rok, g in q['skoki']:
-            T.append(f"- Skok dochodu netto +{g:.0%} rocznie w {rok} r. - do uzasadnienia.")
+            T.append(f"- Skok dochodu +{g:.0%} rocznie w {rok} r. - niepotwierdzony (liczone z --mimo-skokow).")
         T.append('')
+    # 11. założenia pokazane osobie (wywiad.py)
+    if pr.ZALOZENIA:
+        T += ['### Założenia przyjęte w wywiadzie', ''] + [f"- {z_['tekst']}" for z_ in pr.ZALOZENIA] + ['']
+    # 12. skąd te liczby (E21)
+    T += ['### Skąd te liczby', ''] + _skad(pr, ms[glowny], sc.get(glowny, {}).get('mc'), glowny) + ['']
+    # 13. co model uwzględnia (E20) i słowniczek (E19)
+    T += [CO_UWZGLEDNIA, '', SLOWNICZEK, '']
     txt = '\n'.join(T)
     if plik:
         io.open(plik, 'w', encoding='utf-8').write(txt)
@@ -635,6 +754,58 @@ def skoki_dochodu(inc, prog=SKOK_DOCHODU):
     return out
 
 
+def skoki_profilu(pr):
+    """Skoki dochodu do potwierdzenia: z budowy ścieżki (pr.SKOKI, wywiad.py - liczone z brutto i kroków
+    awansu) albo, w profilu ręcznym, z netto incK/incG. Bez tych, które osoba potwierdziła
+    (POTWIERDZONE_SKOKI: {rok: powód} albo {('G', rok): powód})."""
+    if pr.SKOKI is not None:
+        sk = [dict(x) for x in pr.SKOKI]
+    else:
+        p = P(**pr.BAZA)
+        sk = [dict(kto='K', rok=y, wzrost=g) for y, g in skoki_dochodu(p['incK'])]
+        if p['partner']: sk += [dict(kto='G', rok=y, wzrost=g) for y, g in skoki_dochodu(p['incG'])]
+    pot = pr.POTWIERDZONE_SKOKI
+    return [x for x in sk if x['rok'] not in pot and (x['kto'], x['rok']) not in pot]
+
+
+def blokada_skokow(pr):
+    """v11: niepotwierdzony skok dochodu BLOKUJE liczenie (wcześniej tylko ostrzeżenie) - plan oparty na
+    pensji, której osoba nie potwierdziła, daje zbyt optymistyczny wiek odejścia."""
+    sk = skoki_profilu(pr)
+    if sk:
+        opis = '; '.join(f"{'partner' if x['kto'] == 'G' else 'osoba'} {x['rok']} r.: +{x['wzrost']:.0%} rocznie" for x in sk)
+        raise SystemExit(f"Niepotwierdzony skok dochodu ({opis}). Potwierdź z osobą (awans, zmiana pracy, koniec stażu) "
+                         "i wpisz do POTWIERDZONE_SKOKI = {rok: 'powód'} albo popraw ścieżkę. Liczenie mimo to: --mimo-skokow.")
+
+
+def koszty_fazy(pr, kw=None):
+    """Średnie koszty miesięczne w fazach życia (z rozbiciem na kategorie), z przebiegu bazowego: start,
+    praca przed dziećmi, małe dzieci, dzieci w szkole, praca po dzieciach, emerytura do 75 lat, 75-84, 85+.
+    Pokazuje, jak plan zakłada zmianę wydatków w czasie (spadek na starość, koniec kosztów dzieci)."""
+    p = P(**{**pr.BAZA, **(kw or {})}); m = licz(pr, kw)
+    y0 = p['start_year']; by = p['birth_year']
+    kx = m.ev.get('K_koniec'); yk = kx[1] if kx else by + 67
+    gr = {y0: 'start'}
+    if p['births']:
+        b0 = min(b[0] for b in p['births']); bl = max(b[0] for b in p['births'])
+        gr.setdefault(b0, 'małe dzieci'); gr.setdefault(b0 + 7, 'dzieci w szkole')
+        gr.setdefault(bl + 19, 'po dzieciach')
+    gr.setdefault(yk, 'po zakończeniu pracy'); gr.setdefault(by + 75, 'wiek 75-84'); gr.setdefault(by + 85, 'wiek 85+')
+    granice = sorted(y for y in gr if y0 <= y <= by + p['horizon_age'])
+    out = []
+    for i, y in enumerate(granice):
+        do = granice[i + 1] if i + 1 < len(granice) else by + p['horizon_age'] + 1
+        rows = [r for r in m.rows if y <= r['y'] < do and 'skl' in r]
+        if not rows: continue
+        kat = {}
+        for r in rows:
+            for k, v in r['skl'].items(): kat[k] = kat.get(k, 0) + v
+        n = 12 * len(rows)
+        out.append(dict(faza=gr[y], od=y, do=do - 1, wiek=f"{y - by}-{do - 1 - by}",
+                        **{k: v / n for k, v in kat.items()}, razem=sum(kat.values()) / n))
+    return out
+
+
 def pytania(pr, druk=True):
     """Co trzeba ustalić z osobą PRZED liczeniem: koszty stylu życia, które profil bierze z wartości
     domyślnych silnika albo ma oznaczone jako założenie, oraz skoki dochodu. Wartości domyślne są
@@ -652,7 +823,7 @@ def pytania(pr, druk=True):
         st = _status(pr, k)
         lista.append(dict(param=k, wartosc=p[k], status=st, pytanie=opis, odniesienie=ref,
                           domyslna=DEFAULTS[k]))
-    sk = skoki_dochodu(p['incK'])
+    sk = [(x['rok'], x['wzrost']) for x in skoki_profilu(pr)]
     opcje = dict(prog_przezycia=pr.PROG, rd=p['rd'],
                  spadek_wydatkow=(p['decline_age'], p['decline_rate'], p['decline_floor']),
                  elastyczne_auta=p['car_flex'],
@@ -679,7 +850,7 @@ def pytania(pr, druk=True):
         print(LINIA)
         if sk:
             for rok, g in sk:
-                print(f"! Skok dochodu netto +{g:.0%} rocznie w {rok} - zapytaj, czy poziom stanowiska i staż to uzasadniają "
+                print(f"! Skok dochodu +{g:.0%} rocznie w {rok} (BLOKUJE liczenie) - zapytaj, czy poziom stanowiska i staż to uzasadniają "
                       f"(typowe tempo awansów w zawodzie osoby i jej ocena szans w firmie)")
         else:
             print('Ścieżka dochodu bez skoków powyżej 15% rocznie.')
@@ -871,6 +1042,7 @@ def main(argv=None):
     a.add_argument('--notatka'); a.add_argument('--brutto', type=float, default=20000)
     a.add_argument('--forma', default='ryczalt12'); a.add_argument('--scenariusz'); a.add_argument('--koszt', type=float, default=1700)
     a.add_argument('--plik'); a.add_argument('--progi', action='store_true')
+    a.add_argument('--mimo-skokow', action='store_true', help='licz mimo niepotwierdzonych skoków dochodu')
     x = a.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -880,6 +1052,8 @@ def main(argv=None):
     print(f"[{pr}]")
     t = x.tryb
     if t == 'pytania': pytania(pr)
+    if t not in ('pytania', 'kontrola', 'breakeven') and not x.mimo_skokow:
+        blokada_skokow(pr)
     if t == 'wszystko':
         q = pytania(pr, druk=False)
         if q['do_pytania'] or q['skoki']:

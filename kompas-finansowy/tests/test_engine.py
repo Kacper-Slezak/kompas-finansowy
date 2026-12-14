@@ -522,6 +522,66 @@ def test_v10_awanse_losowane_w_monte_carlo():
     assert __version__ >= '10.0'
 
 
+def test_v11_cena_mieszkania_rosnie_do_zakupu():
+    """flat_price_year: cena, kredyt i gotówka rosną o prop_growth od roku cen do zakupu (jak dom)."""
+    kw = dict(BASE, buy_flat=True, flat_buy=(2032, 6), flat_price=600000, flat_loan=480000, flat_cash_need=140000,
+              prop_growth=0.02, rent_from=(2027, 1))
+    a = M(P(**kw)); b = M(P(**dict(kw, flat_price_year=2027)))
+    assert a.FG == 1.0 and abs(b.FG - 1.02 ** 5) < 1e-9
+    assert abs(b.flat_value(b.BUY) - 600000 * 1.02 ** 5) < 1e-6
+    ra = a.run(log=True); rb = b.run(log=True)
+    dl = lambda m: next(r['debt'] for r in m.rows if r['y'] == 2032)
+    assert dl(rb) > dl(ra) * 1.08
+
+
+def test_v11_rodzi_osoba_glowna_i_zasilek_kwotowy():
+    kw = dict(BASE, incK={2027: 15000}, births=((2030, 1),), rodzi='K', maternity=1044.0,
+              after_birth_months=0)
+    m = M(P(**kw)); b = m.B[0]
+    assert m.kac(b + 3) == 1044.0 and m.kac(b + 13) == 15000
+    u = M(P(**dict(kw, maternity='uop')))
+    assert abs(u.kac(b + 3) - 15000 * 0.6) < 1e-6
+    g = M(P(**dict(kw, rodzi='G')))                        # bez partnera: brak urlopu, ostrzeżenie
+    assert g.kac(b + 3) == 15000 and any("rodzi='K'" in w for w in g.warnings)
+    try:
+        P(**dict(kw, maternity='abc'))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('nieznana forma maternity')
+
+
+def test_v11_ryczalt14_i_skladniki_kosztow():
+    from fire_pl_engine import refund_rate
+    assert refund_rate('ryczalt14', 20000) == 0.14
+    m = M(P(**dict(BASE, taxK={2027: 'ryczalt14'}))).run(log=True)
+    for r in m.rows[:5]:
+        assert abs(sum(r['skl'].values()) - r['cost']) <= 6, (r['y'], r['skl'], r['cost'])
+
+
+def test_v11_pozne_lata_i_zdrowie_po_65_parametrami():
+    kw = dict(BASE, life=4000, hobby=200, health=1500)
+    m = M(P(**kw)); m80 = m.mi(2081, 6)                   # ur. 2000 -> 81 lat
+    s = M(P(**dict(kw, late_life=((75, 1.0, 1.0),))))
+    assert s.other(m80, 3) > m.other(m80, 3)
+    # dawniej hobby 800 zł od 75 lat nawet przy hobby 200 zł - teraz mnożnik
+    assert M(P(**dict(kw, late_life=((75, 1.0, 0.55),)))).other(m80, 3) < s.other(m80, 3)
+    h = M(P(**kw)); assert h.p['health_65'] is None      # zdrowie po 65: max(health, 900) = 1500, nie 900
+
+
+def test_v11_mc_utrata_pracy_dopiero_od_startu_pracy_i_niepewnosc_partnera():
+    kw = dict(BASE, incK={2027: 0, 2031: 12000}, buy_flat=False, buy_house=False)
+    mc = monte_carlo(kw, n=20, seed=2, job_loss_p=1.0, bear_job_loss_p=1.0, burnout_p=0.0, zwroc_szoki=True)
+    start = M(P(**kw)).mi(2031, 1)
+    assert all(sz[0] >= start for path in mc['szoki'] for sz in path if sz[2] == 'K')
+    assert 'ruin_age_p50' in mc and 'ruin_po_85' in mc
+    kwp = dict(partner_start=(2027, 1), births=(), parents=(), car_buys=(), wedding=((2027, 1), 0),
+               incG={2027: 0, (2031, 7): 14000}, buy_house=False)
+    a = monte_carlo(kwp, n=30, seed=4)
+    b = monte_carlo(kwp, n=30, seed=4, awans_opoznienie_G={36: 1.0})
+    assert b['p50'] >= a['p50']
+
+
 if __name__ == '__main__':
     fails = 0
     for name, f in sorted(globals().items()):

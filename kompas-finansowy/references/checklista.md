@@ -18,6 +18,10 @@ Każdy punkt w notatce: uwzględniony / świadomie pominięty / do sprawdzenia.
 
 - [ ] **Próg przeżycia wybrany przez osobę** (`analizy.py progi` pokazany, `PROG` w profilu); majątek w notatce z rozbiciem na oszczędności i nieruchomość (`majatek`); ostrzeżenie `nadmiar` omówione. Lekcja z 12.2026: „3 mln zł w wieku 45 lat” to w większości dom, a próg 88% zostawiał kilka milionów niewydanych w wieku 85 lat.
 
+- [ ] **Scenariusz testowy 01 (12.2026) – lekcje:** (1) gotowe „+8% / +15% co 3 lata” dawały junior → mid +63% w 2 lata i 14 → 30 tys. zł przychodu w 10 lat – awanse tylko z potwierdzonym terminem i kwotą; (2) partner pojawił się dopiero w trakcie rozmowy – pytaj o niego na początku; (3) przyjęto koszty w czasie nauki bez pytania – pytaj, z czego osoba żyje w nauce; (4) mieszkanie kupione bez wkładu (brak pokryty długiem) – test wkładu `flat_max_postpone`; (5) cena mieszkania nie rosła do zakupu – `flat_price_year`; (6) te same podróże w każdej fazie życia – podróże w fazach; (7) urlop macierzyński tylko dla partnera – `rodzi`, zasiłek z etapu ZUS.
+- [ ] **Założenia pokazane przed liczeniem** (`wywiad.py zalozenia`), zaznaczone do zmiany – dopytane.
+- [ ] **Mieszkanie:** metraż i pokoje pasują do planowanej liczby dzieci; parking i wykończenie (1 000–2 500 zł/m²) doliczone; cena w cenach dzisiejszych z `flat_price_year`; warianty wzrostu cen 0% / 3%.
+
 ## Poprawność modelu
 - [ ] Brak nadpłat i inwestycji z pustego konta; kolejność wpłat jak w `silnik.md`.
 - [ ] Najem liczony do dnia zakupu mieszkania; `single_cost` zastępuje najem tylko przed wspólnymi finansami.

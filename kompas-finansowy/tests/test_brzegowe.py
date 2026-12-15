@@ -177,6 +177,14 @@ def test_brak_ostrzezenia_single_cost_gdy_wspolne_finanse_od_startu():
     m2 = M(P(partner=True, partner_start=(2033, 7), rent_from=(2028, 10)))
     assert any('single_cost' in w for w in m2.warnings)
 
+def test_extra_flows_okresowy_z_miesiacami():
+    """(od (rok, mies.), do (rok, mies.), kwota): od miesiąca od do miesiąca przed do; regresja 12.2026."""
+    m = M(P(extra_flows=(((2027, 3), (2027, 6), 100.0), ((2028, 1), 500.0))))
+    m.run()
+    assert [m.EXTRA[m.mi(2027, k)] for k in (2, 3, 5, 6)] == [0.0, 100.0, 100.0, 0.0]
+    assert m.EXTRA[m.mi(2028, 1)] == 500.0
+
+
 if __name__ == '__main__':
     fails = 0
     for name, f in sorted(globals().items()):

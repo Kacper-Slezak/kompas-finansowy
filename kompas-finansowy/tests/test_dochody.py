@@ -247,6 +247,20 @@ def test_v11_sciezka_z_rynku_obniza_przechwalki():
         pass
 
 
+def test_v11_rynek_srednia_zrodel_i_poziom_ze_stazu():
+    """Kilka źródeł jednego poziomu = średnia po korekcie; przy stażu 0 wysoka pensja nie daje lat doświadczenia."""
+    P = [dict(nazwa='junior', lata=0, brutto=8650, zrodlo='deklaracja'),
+         dict(nazwa='mid', lata=3, brutto=15000, zrodlo='deklaracja'),
+         dict(nazwa='mid', lata=3, brutto=18400, zrodlo='ogloszenia'),
+         dict(nazwa='senior', lata=6, brutto=24500, zrodlo='deklaracja'),
+         dict(nazwa='senior', lata=6, brutto=28800, zrodlo='ogloszenia')]
+    r = d.sciezka_z_rynku(13865, P, staz_lat=0)
+    assert r['poziom_teraz'] == 'junior'
+    assert r['kroki'][0] == (4, round((12750 + 16560) / 2))          # mid: lata (3,9 + 3,6) / 2 = 3,75
+    assert r['kroki'][1][1] == round((20825 + 25920) / 2)
+    assert d.sciezka_z_rynku(15000, P)['poziom_teraz'] == 'mid'       # bez stażu poziom z pensji
+
+
 if __name__ == '__main__':
     fails = 0
     for name, f in sorted(globals().items()):

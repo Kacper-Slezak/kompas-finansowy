@@ -34,7 +34,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from dochody import (netto_uop, emerytura_zus, szacuj_kapital_zus, sciezka_awansow, sciezka_z_rynku,       # noqa: E402
+from dochody import (PODSTAWA_ZUS_MAX, SKLADKI_SPOLECZNE_DZ, ZUS_ETAPY_2027, netto_uop, emerytura_zus, szacuj_kapital_zus, sciezka_awansow, sciezka_z_rynku,       # noqa: E402
                      netto_ze_sciezki, sciezka_b2b, zasilek_macierzynski, MIN_WYNAGRODZENIE)
 from fire_pl_engine import __version__ as WERSJA                                                # noqa: E402
 
@@ -153,6 +153,11 @@ PYTANIA = [
        min=0, max=3000000, step=5000, jednostka='zł'),
     _q('ike_ikze', 'Pieniądze', 'IKE/IKZE', 'liczba', 'Razem na IKE i IKZE (bez PPK)?', 0,
        min=0, max=1000000, step=1000, jednostka='zł'),
+    _q('wsparcie_rodziny', 'Pieniądze - wsparcie', 'Wsparcie', 'liczba',
+       'Stałe wsparcie od rodziny teraz, poza nauką (netto, np. przelew od rodziców)?', 0,
+       gdy={'k_etap': ['praca']}, tryb='dokladny', min=0, max=10000, step=100, jednostka='zł/mies.'),
+    _q('wsparcie_mies', 'Pieniądze - wsparcie', 'Jak długo', 'liczba', 'Przez ile jeszcze miesięcy?', 12,
+       gdy={'k_etap': ['praca']}, tryb='dokladny', min=1, max=120, step=1, jednostka='mies.'),
     _q('dlugi', 'Pieniądze', 'Długi', 'liczba', 'Długi konsumpcyjne (karta, kredyt gotówkowy, raty) - bez hipoteki?', 0,
        min=0, max=500000, step=1000, jednostka='zł'),
     _q('g_rok_urodzenia', 'Partner', 'Rok ur. P.', 'liczba', 'Rok urodzenia partnera/partnerki?', 1995,
@@ -236,13 +241,25 @@ PYTANIA = [
        opcje=[_o('0', 'Jak inflacja'), _o('1', 'Rosną z wiekiem', 'od 50 lat +1%, od 70 lat +2% realnie'),
               _o('2', 'Rosną szybko', '+1% od razu, +2% od 50 lat, +3% od 70 lat')]),
     # rodzina
+    _q('pomoc_rodzicom', 'Rodzice', 'Rodzice', 'liczba', 'Pomoc rodzicom na ich starość (0 = nie planuję)?', 0,
+       tryb='dokladny', min=0, max=10000, step=100, jednostka='zł/mies.'),
+    _q('pomoc_rodzicom_od', 'Rodzice', 'Od roku', 'liczba', 'Od którego roku?', ROK + 20,
+       gdy={'pomoc_rodzicom': ['>0']}, tryb='dokladny', min=ROK, max=ROK + 50, step=1),
+    _q('pomoc_rodzicom_lat', 'Rodzice', 'Ile lat', 'liczba', 'Przez ile lat?', 15,
+       gdy={'pomoc_rodzicom': ['>0']}, tryb='dokladny', min=1, max=40, step=1, jednostka='lat'),
     _q('dzieci', 'Rodzina', 'Dzieci', 'tekst', 'Lata urodzenia dzieci (obecnych i planowanych)?', '',
        gdy={'gospodarstwo': ['rodzina']}, placeholder='np. 2030, 2033'),
     _q('koszt_dziecka', 'Rodzina', 'Dziecko', 'wybor', 'Koszt dziecka (bez 800+)?', 'srednia', gdy={'gospodarstwo': ['rodzina']},
        opcje=[_o('oszczednie', 'Oszczędnie', 'ok. 1 200 zł/mies.'), _o('srednia', 'Średnia krajowa', 'ok. 1 700 zł/mies.'),
               _o('wiecej', 'Więcej', 'ok. 2 500 zł/mies.')]),
     _q('kto_rodzi', 'Rodzina', 'Urlop', 'wybor', 'Kto będzie na urlopie macierzyńskim?', 'G', gdy={'gospodarstwo': ['rodzina']},
-       opcje=[_o('K', 'Ja'), _o('G', 'Partner(ka)')], domyslna_plec=True),
+       opcje=[_o('K', 'Ja'), _o('G', 'Partner(ka)'), _o('GK', 'Partner(ka), część ja', 'np. 9 tyg. dla drugiego rodzica'),
+              _o('KG', 'Ja, część partner(ka)')], domyslna_plec=True),
+    _q('podstawa_zus_urlop', 'Rodzina', 'ZUS', 'liczba',
+       'Osoba na działalności przed porodem: podstawa składek przez 12 mies. (0 = minimalna; wyższa = wyższy zasiłek)?', 0,
+       gdy={'gospodarstwo': ['rodzina']}, tryb='dokladny', min=0, max=25000, step=500, jednostka='zł/mies.'),
+    _q('urlop_drugi_mies', 'Rodzina', 'Część', 'liczba', 'Ile miesięcy urlopu bierze druga osoba (9 tyg. ≈ 2 mies. jest tylko dla niej)?',
+       2, gdy={'gospodarstwo': ['rodzina'], 'kto_rodzi': ['GK', 'KG']}, min=1, max=10, step=1, jednostka='mies.'),
     # emerytura i ryzyko
     _q('kapital_zus', 'Emerytura', 'ZUS', 'liczba', 'Kapitał + subkonto w ZUS (PUE ZUS); 0 = nie wiem, oszacuję ze stażu', 0,
        min=0, max=1500000, step=5000, jednostka='zł'),
@@ -275,7 +292,12 @@ def _dom(q, odp):
 def _dotyczy(q, odp):
     for k, wart in (q.get('gdy') or {}).items():
         v = odp.get(k, _dom(INDEKS[k], odp))
-        if isinstance(v, (list, tuple)):
+        if wart == ['>0']:                                  # warunek liczbowy: odpowiedź większa od zera
+            try:
+                if not float(v) > 0: return False
+            except (TypeError, ValueError):
+                return False
+        elif isinstance(v, (list, tuple)):
             if not any(x in v for x in wart): return False
         elif v not in wart:
             return False
@@ -467,7 +489,7 @@ function zbierz(wszystkie){const o={};F.querySelectorAll('.q').forEach(q=>{if(!w
   else if(t==='wiele')o[id]=[...q.querySelectorAll('input:checked')].map(x=>x.value);
   else{const c=q.querySelector('input:checked');o[id]=c?c.value:null}});return o}
 function upd(){const o=zbierz(true);F.querySelectorAll('.q').forEach(q=>{const g=JSON.parse(q.dataset.gdy||'{}');
-  let ok=true;for(const k in g){const v=o[k];const hit=Array.isArray(v)?v.some(x=>g[k].includes(x)):g[k].includes(v);
+  let ok=true;for(const k in g){const v=o[k];const hit=(g[k].length===1&&g[k][0]==='>0')?Number(v)>0:(Array.isArray(v)?v.some(x=>g[k].includes(x)):g[k].includes(v));
     const src=F.querySelector('.q[data-id="'+k+'"]');if(!hit||(src&&src.classList.contains('off')))ok=false}
   q.classList.toggle('off',!ok)});
   let n=0;F.querySelectorAll('section').forEach(s=>{const on=!!s.querySelector('.q:not(.off)');s.style.display=on?'':'none';
@@ -597,7 +619,10 @@ def _osoba_dochod(Z, p, rok_ur, start):
     if aw == 'rynek':
         dane = Z.odp.get(f'{p}_rynek') or {}
         if dane.get('poziomy'):
-            sr = sciezka_z_rynku(brutto, dane['poziomy'])
+            # staż: start kariery (nauka/przerwa) = 0; osoba pracująca - z pytania o staż, gdy padła odpowiedź
+            st = 0 if etap in ('nauka', 'przerwa') else (
+                float(Z.odp['staz']) if p == 'k' and Z.odp.get('staz') not in (None, '') else dane.get('staz_lat'))
+            sr = sciezka_z_rynku(brutto, dane['poziomy'], staz_lat=st)
             kroki, rynek_opis = sr['kroki'], sr['opis']
             realny = 0.005
             Z.zal_(f"{kto} ścieżka z rynku ({g(f'{p}_zawod') or 'zawód'}): poziom dziś {sr['poziom_teraz']}; "
@@ -664,8 +689,8 @@ def _osoba_dochod(Z, p, rok_ur, start):
                 potw=potw, aw=aw, opis=opis, forma=forma, podatek=podatek, zm_rok=zm_rok)
 
 
-def _zasilek(os_, rok):
-    """Zasiłek macierzyński netto osoby w roku porodu (zależny od formy i etapu ZUS)."""
+def _zasilek(os_, rok, podstawa=0.0):
+    """Zasiłek macierzyński netto osoby w roku porodu (zależny od formy, etapu ZUS i zadeklarowanej podstawy)."""
     if os_['start'] > _mi(rok, 7):
         return 1000.0, 'nie pracuje przy porodzie: świadczenie rodzicielskie 1 000 zł'
     b = next((os_['BR'][k] for k in sorted(os_['BR'], reverse=True) if k <= rok), 0.0)
@@ -676,6 +701,9 @@ def _zasilek(os_, rok):
     start_dz = _mi(os_['zm_rok'], 1) if os_['zm_rok'] else os_['start']
     mies = _mi(rok, 7) - start_dz
     etap = 'ulga_na_start' if mies < 6 else ('preferencyjny' if mies < 30 else 'duzy')
+    if podstawa and etap != 'ulga_na_start':
+        z = zasilek_macierzynski('dzialalnosc', etap_zus=etap, podstawa=podstawa)
+        return z['netto'], f'działalność; etap ZUS: {etap}, podstawa {_zl(min(podstawa, PODSTAWA_ZUS_MAX))} zł'
     z = zasilek_macierzynski('dzialalnosc', etap_zus=etap)
     return z['netto'], f'działalność; etap ZUS: {etap}'
 
@@ -704,7 +732,8 @@ def _mieszkanie(Z, plan):
             pok = int(g('pokoje')); m2 = METRAZ_POKOJE.get(pok, 60)
             Z.zal_(f'{pok} pok. = ok. {m2} m² (typowy metraż)', 'flat_price', 'cena_sposob')
         else:
-            m2 = float(g('metraz')); pok = max(k for k, v in METRAZ_POKOJE.items() if v <= max(m2, 32))
+            m2 = float(g('metraz'))
+            pok = int(Z.odp['pokoje']) if Z.odp.get('pokoje') else max(k for k, v in METRAZ_POKOJE.items() if v <= max(m2, 32))
         reno = m2 * float(g('wykonczenie_m2'))
         cena = m2 * cm2 + park
         opis = f'{m2:.0f} m² x {_zl(cm2)} zł/m²' + (f' + parking {_zl(park)} zł' if park else '')
@@ -760,9 +789,16 @@ def _buduj(odp, start=ROK):
     Z.zal_('Zwrot z inwestycji 4% realnie rocznie (warianty 3% i 5%), zmienność akcji 12%', 'ret')
     Z.zal_('Standard życia stały realnie (bez wzrostu); od wieku z wywiadu wydatki maleją o 1% rocznie, '
            'od 75 lat życie 90% i hobby 55%, od 85 lat 80% i 20%', 'creep')
-    Z.zal_('Bez pomocy rodzicom na starość i bez pomocy domowej (dopisz, jeśli planowane)', 'parents')
+    pr = float(g('pomoc_rodzicom'))
+    if pr > 0:
+        pr_od = int(g('pomoc_rodzicom_od')); pr_lat = int(g('pomoc_rodzicom_lat'))
+        BAZA['parents'] = ((pr_od, pr_od + pr_lat, round(pr)),)
+        Z.zal_(f'Pomoc rodzicom {_zl(pr)} zł/mies. od {pr_od} r. przez {pr_lat} lat; bez pomocy domowej', 'parents',
+               'pomoc_rodzicom')
+    else:
+        Z.zal_('Bez pomocy rodzicom na starość i bez pomocy domowej (dopisz, jeśli planowane)', 'parents', 'pomoc_rodzicom')
     Z.zal_('Opieka po 85. roku życia: 6 500 zł/mies. na osobę x 60% prawdopodobieństwa potrzeby', 'care85')
-    zr.update(parents='[założenie] brak - dopytaj', outsourcing='[założenie] brak pomocy domowej',
+    zr.update(parents='[dane: wywiad]' if pr > 0 else '[założenie] brak - dopytaj', outsourcing='[założenie] brak pomocy domowej',
               care85='[założenie] wartość odniesienia silnika', kid_fund='[założenie] bez odkładania na dziecko')
     # osoba K przed startem pracy: niższe wydatki
     k_start_y = _ym(K['start'])[0]
@@ -798,7 +834,8 @@ def _buduj(odp, start=ROK):
             Z.ostrz.append(f"Skok dochodu partnera do potwierdzenia: "
                            f"{', '.join(f'{y} r. +{r:.0%} rocznie' for y, r in G['skoki'])}")
         if J > start:
-            BAZA['single_cost'] = {(start, 1): round(wyd_t + kt)}; BAZA['single_living'] = round(wyd_t)
+            # koszt all-in singla idzie za zmianą mieszkania (np. akademik -> najem)
+            BAZA['single_cost'] = {k: round(wyd_t + v) for k, v in rent.items()}; BAZA['single_living'] = round(wyd_t)
             BAZA['rent_from'] = (J, 1)
             zr['single_cost'] = '[dane: wywiad] wydatki teraz + mieszkanie teraz (do wspólnych finansów)'
         # do startu pracy obojga: wydatki studenckie x2
@@ -860,6 +897,9 @@ def _buduj(odp, start=ROK):
         co = 8 // n_aut
         BAZA.update(car_run=800 if para else 800 * n_aut, car_two_from=dwa_od,
                     car_buys=tuple((y, 40000) for y in range(k_start_y + 1, rok_ur + 78, co)))
+        if para and BAZA.get('rent_from', (start, 1)) > (start, 1):
+            BAZA['car_single_from'] = (k_start_y + 1, 7)     # własne auto przed wspólnymi finansami
+            Z.zal_(f'Przed wspólnymi finansami jedno auto na Twój koszt od 07.{k_start_y + 1}', 'car_single_from', 'auta')
         zr.update(car_run='[założenie] 800 zł/mies. na auto (paliwo, OC, serwis)',
                   car_buys='[założenie] używane auto 40 tys. zł co 8 lat na auto, do ok. 78 lat')
         Z.zal_('Auto: 800 zł/mies. utrzymania, używane za 40 tys. zł co 8 lat (zakup przesuwa się poza urlop '
@@ -882,22 +922,52 @@ def _buduj(odp, start=ROK):
     if gosp == 'rodzina':
         kc = {'oszczednie': (1200, 1100, 1200, 1600), 'srednia': (1700, 1550, 1700, 2200),
               'wiecej': (2500, 2300, 2500, 3000)}[g('koszt_dziecka')]
-        rodzi = g('kto_rodzi')
+        kr = g('kto_rodzi'); rodzi = kr[0]
+        if kr in ('GK', 'KG') and not para: kr = rodzi
         BAZA.update(births=births, kid_cost=kc, kid_fund=0, kid_until=24, rodzi=rodzi)
         Z.zal_('Dzieci na utrzymaniu do 24 lat (studia), bez pomocy przy ich mieszkaniu', 'kid_until')
         zr.update(kid_until='[założenie] 24 lata', kid_flat_help='[założenie] brak')
         zr.update(births='[dane: wywiad]', kid_cost='[dane: wywiad - poziom kosztu dziecka]')
         if births:
             os_ = K if rodzi == 'K' else G
-            zas, opis = _zasilek(os_, births[0][0])
-            BAZA['maternity'] = round(zas)
-            zr['maternity'] = f'[szacunek: dochody.zasilek_macierzynski - {opis}]'
-            Z.zal_(f'Urlop macierzyński: {_zl(zas)} zł/mies. przez 12 mies. ({opis})', 'maternity')
+            pzu = float(g('podstawa_zus_urlop')) if tryb == 'dokladny' else 0.0
+            zz = [_zasilek(os_, b[0], pzu) for b in births]
+            BAZA['maternity'] = tuple(round(z_) for z_, _ in zz)
+            zr['maternity'] = '[szacunek: dochody.zasilek_macierzynski - ' + '; '.join(o for _, o in zz) + ']'
+            opis = ' / '.join(f'{b[0]}: {_zl(z_)} zł ({o})' for b, (z_, o) in zip(births, zz))
+            if pzu and os_['forma'] == 'dzialalnosc' or (pzu and os_.get('zm_rok')):
+                pod_ = os_['podatek'] or 'ryczalt12'
+                ulga = {'ryczalt8_5': 0.085, 'ryczalt12': 0.12, 'ryczalt14': 0.14, 'liniowy': 0.19}.get(pod_, 0.12)
+                for b in births:
+                    y_, m_ = _ym(_mi(b[0], b[1]) - 12)
+                    et = _zasilek(os_, b[0])[1].split('etap ZUS: ')[-1].split(',')[0]
+                    baza_min = ZUS_ETAPY_2027.get(et, ZUS_ETAPY_2027['duzy'])['podstawa']
+                    dop = max(0.0, min(pzu, PODSTAWA_ZUS_MAX) - baza_min) * SKLADKI_SPOLECZNE_DZ * (1 - ulga)
+                    if dop > 0: flows.append(((y_, m_), (b[0], b[1]), round(dop)))
+                Z.zal_(f'Wyższa podstawa ZUS {_zl(pzu)} zł przez 12 mies. przed każdym porodem: dopłata składek '
+                       f'(po odliczeniu od podatku) w kosztach, wyższa też przyszła emerytura (nieliczona)', 'extra_flows',
+                       'podstawa_zus_urlop')
+            if len(kr) == 2:
+                n2 = int(g('urlop_drugi_mies')); dr = G if rodzi == 'K' else K
+                zz2 = [_zasilek(dr, b[0]) for b in births]
+                BAZA['urlop_drugi'] = (n2, tuple(round(z_) for z_, _ in zz2))
+                zr['urlop_drugi'] = '[dane: wywiad; zasiłek: ' + '; '.join(o for _, o in zz2) + ']'
+                opis2 = ' / '.join(f'{b[0]}: {_zl(z_)} zł' for b, (z_, _) in zip(births, zz2))
+                Z.zal_(f'Urlop: {12 - n2} mies. {"Ty" if rodzi == "K" else "partner(ka)"} ({opis}), '
+                       f'potem {n2} mies. {"partner(ka)" if rodzi == "K" else "Ty"} ({opis2})', 'maternity')
+            else:
+                Z.zal_(f'Urlop macierzyński 12 mies.: {opis}', 'maternity')
         else:
             Z.ostrz.append('Rodzina bez lat urodzenia dzieci - dopytaj; profil bez dzieci')
     else:
         BAZA['births'] = ()
-    if flows: BAZA['extra_flows'] = tuple(flows); zr['extra_flows'] = '[dane: wywiad] wydatki przed startem pracy'
+    wsp_r = float(g('wsparcie_rodziny')) if (g('k_etap') == 'praca' and tryb == 'dokladny') else 0.0
+    if wsp_r > 0:
+        n_w = int(g('wsparcie_mies')); y_w, m_w = _ym(_mi(start) + n_w)
+        flows.append(((start, 1), (y_w, m_w), -round(wsp_r)))
+        Z.zal_(f'Wsparcie rodziny {_zl(wsp_r)} zł/mies. przez {n_w} mies. (do {m_w:02d}.{y_w} bez tego miesiąca)',
+               'extra_flows', 'wsparcie_rodziny')
+    if flows: BAZA['extra_flows'] = tuple(flows); zr['extra_flows'] = '[dane: wywiad] wydatki przed startem pracy, wsparcie rodziny'
     # ryzyko i scenariusze
     ryz = str(g('ryzyko')); PROG = 0.88 if ryz == 'tabela' else float(ryz)
     MC = dict(K['MC'])
@@ -927,6 +997,7 @@ def _buduj(odp, start=ROK):
            'oplaty_mieszkaniowe_+1%': dict(fees_creep=0.01),
            'ceny_nieruchomosci_0%': dict(prop_growth=0.0), 'ceny_nieruchomosci_3%': dict(prop_growth=0.03)}
     if BAZA.get('buy_house'): WAR['bez_domu'] = dict(buy_house=False)
+    if BAZA.get('urlop_drugi', (0, 0))[0]: WAR['urlop_bez_podzialu'] = dict(urlop_drugi=(0, 0.0))
     if BAZA.get('buy_flat'):
         WAR['najem_zamiast_zakupu'] = dict(buy_flat=False)
         M = _mieszkanie(Z, plan)

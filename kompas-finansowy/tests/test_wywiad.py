@@ -106,7 +106,7 @@ def test_profil_scenariusza_01():
     b2b = [v for k, v in sorted(b['incK'].items(), key=lambda kv: kv[0] if isinstance(kv[0], tuple) else (kv[0], 1))
            if (k[0] if isinstance(k, tuple) else k) in (2032, 2033, 2035)]
     assert b2b[0] > b2b[1] > b2b[2]                                            # ulga na start > preferencyjny > duży
-    assert b['rodzi'] == 'K' and 3000 < b['maternity'] < 5000                   # duży ZUS w 2035 r.
+    assert b['rodzi'] == 'K' and 3000 < b['maternity'][0] < 5000                # duży ZUS w 2035 r.
     assert b['flat_price_year'] == 2027 and b['flat_price'] == 60 * 15500 + 50000
     assert b['trav']['couple'] == 30000 and b['trav']['small'] == 20000 and b['trav']['go'] == 25000
     assert 'awans_opoznienie_G' in pr.MC and 'dochod_sd' in pr.MC
@@ -173,6 +173,43 @@ def test_mieszkanie_z_tego_co_osoba_wie():
     ids = _ids({**base, 'cena_sposob': 'kwota'})
     assert 'cena_calkowita' in ids and 'metraz' not in ids and 'pokoje' not in ids and 'cena_m2' not in ids
     assert 'metraz' not in _ids({**base, 'cena_sposob': 'pokoje'})
+
+
+def test_podzial_urlopu_miedzy_rodzicow():
+    """„Partner(ka), część ja”: partnerka 10 mies., potem 2 mies. osoba główna ze swoim zasiłkiem; wariant bez podziału."""
+    odp = {**SCEN01, 'kto_rodzi': 'GK', 'urlop_drugi_mies': 2}
+    b = w._buduj(odp)
+    assert b['BAZA']['rodzi'] == 'G' and b['BAZA']['urlop_drugi'][0] == 2 and min(b['BAZA']['urlop_drugi'][1]) > 0
+    assert 'urlop_bez_podzialu' in b['WARIANTY']
+    from fire_pl_engine import P, M
+    kw = {k: v for k, v in b['BAZA'].items()}
+    m = M(P(**kw)); m.run(log=True)
+    b0 = m.B[0]
+    assert m.kac(b0 + 11) == b['BAZA']['urlop_drugi'][1][0]       # ostatni miesiąc urlopu: osoba główna
+    assert m.kac(b0 + 3) != b['BAZA']['urlop_drugi'][1][0]
+
+
+def test_zasilek_na_kazdy_porod_i_wyzsza_podstawa():
+    """Zasiłek liczony osobno dla każdego porodu (etap ZUS się zmienia); wyższa podstawa = wyższy zasiłek i dopłata składek."""
+    odp = {**SCEN01, 'kto_rodzi': 'G', 'g_forma': 'dzialalnosc', 'g_podatek': 'ryczalt14', 'g_etap': 'nauka',
+           'g_start_pracy': 2032, 'dzieci': '2033, 2038'}
+    b = w._buduj(odp)
+    assert len(b['BAZA']['maternity']) == 2 and b['BAZA']['maternity'][0] < b['BAZA']['maternity'][1]
+    b2 = w._buduj({**odp, 'podstawa_zus_urlop': 12000})
+    assert all(x > y for x, y in zip(b2['BAZA']['maternity'], b['BAZA']['maternity']))
+    assert any(isinstance(f[0], tuple) and len(f) == 3 and f[2] > 0 for f in b2['BAZA']['extra_flows'])
+
+
+def test_para_przed_wspolnymi_finansami_najem_i_auto():
+    """Regresja 12.2026: koszt singla zmienia się z mieszkaniem (akademik -> najem), a jego auto kosztuje przed J."""
+    odp = {'tryb': 'ogolny', 'gospodarstwo': 'para', 'mieszkanie_teraz': 'akademik', 'koszt_teraz': 650,
+           'teraz_do': 2028, 'potem': 'najem', 'najem_koszt': 3000, 'wspolne_od': 2033, 'wydatki_teraz': 3000,
+           'auta': 'jedno'}
+    b = w._buduj(odp)['BAZA']
+    assert b['single_cost'][(2028, 7)] == 6000 and b['single_cost'][(2027, 1)] == 3650
+    from fire_pl_engine import P, M
+    m = M(P(**b)); m.run(log=True)
+    assert m.CARS[m.mi(2029, 1)] > 0 and m.CARS[m.mi(2027, 3)] == 0
 
 
 if __name__ == '__main__':

@@ -72,7 +72,7 @@ kompas-finansowy/
   scripts/            silnik symulacji (v11.0), dochody i ZUS, wywiad z suwakami, analizy, wykresy
   references/         przepisy (stan na 12.2026), opis silnika, checklista, wzór notatki
   przyklady/          dwa syntetyczne profile-wzory
-  tests/              110 testów + 8 niezależnych weryfikacji wzorów, scenariusz testowy 01
+  tests/              115 testów + 8 niezależnych weryfikacji wzorów, scenariusz testowy 01
 kompas-finansowy.zip    ten sam folder spakowany do wgrania w Claude
 ```
 

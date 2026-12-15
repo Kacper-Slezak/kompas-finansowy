@@ -38,6 +38,7 @@ Miesięczna symulacja przepływów pieniężnych w realnych złotówkach z polsk
    - `python3 wywiad.py karty --odpowiedzi odp.json --ile 2` → zadaj 1–2 karty narzędziem pytań (suwaki `kind: number` z wartością startową, wybory, pola wyboru), odczytaj (`wywiad.odczytaj`), dopisz do `odp.json`, powtórz. Pytania warunkowe (partner, nauka, zakup, dzieci) pojawiają się po odpowiedzi, od której zależą.
    - **Partner od razu**, gdy plan obejmuje parę: etap (praca / nauka), zawód, forma, kwota z oferty, start pracy, awanse.
    - **Dane rynku przed liczeniem:** gdy awanse są „z rynku”, po poznaniu zawodu wyszukaj ścieżkę płac i dopisz `k_rynek` / `g_rynek` do pliku odpowiedzi (format wyżej). Pokaż osobie w jednym zdaniu, jaką ścieżkę przyjmujesz po korekcie.
+   - **Rodzina:** kto bierze urlop i czy dzielicie go (druga osoba bierze końcówkę 12 miesięcy); osoba na działalności może podnieść podstawę ZUS rok przed porodem – pokaż zasiłek i dopłatę składek. Wsparcie rodziny w czasie pracy i pomoc rodzicom na starość to osobne pytania.
    - **Cena mieszkania z tego, co osoba wie:** metraż i cena za m², liczba pokoi i cena za m² (metraż typowy) albo cena całkowita (metraż szacowany tylko do czynszu). Nie dopytuj o wielkości, których osoba nie zna.
    - Przed suwakami pensji i ceny za m² sprawdź WebSearch medianę widełek zawodu i ceny w lokalizacji osoby – podaj je w treści pytania jako punkt odniesienia.
    - Bez narzędzia pytań: `python3 wywiad.py formularz --plik f.html` (suwaki, wybory, pytania warunkowe na bieżąco, motyw jasny/ciemny; „Wyślij” odsyła JSON przez `sendPrompt`). Tylko tekst: lista z wartościami odniesienia, „ok” = przyjmij.
@@ -54,7 +55,7 @@ Miesięczna symulacja przepływów pieniężnych w realnych złotówkach z polsk
 - `scripts/dochody.py` – brutto → netto (etat, zlecenie, działalność: ryczałt 8,5/12/14%, liniowy, skala; etapy ZUS), widełki dowolnego zawodu, ścieżka awansów, zasiłek macierzyński, emerytura z ZUS
 - `scripts/wywiad.py` – wywiad: tryby, karty z suwakami, formularz HTML, założenia, profil z odpowiedzi
 - `scripts/profil.py`, `scripts/analizy.py`, `scripts/wykresy.py` – profil, analizy, raport, wykresy
-- `przyklady/` – syntetyczne profile-wzory; `tests/` – 110 testów + 8 weryfikacji wzorów, scenariusz testowy 01
+- `przyklady/` – syntetyczne profile-wzory; `tests/` – 115 testów + 8 weryfikacji wzorów, scenariusz testowy 01
 - `references/` – `silnik.md`, `przepisy.md`, `checklista.md`, `raport.md`
 
 Wymagania: Python 3.10+, numpy, matplotlib (do wykresów).

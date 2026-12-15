@@ -190,7 +190,11 @@ def sciezka_b2b(start, przychod, forma='ryczalt12', koszty_mies=0.0, ulga_na_sta
     return out
 
 
-def zasilek_macierzynski(forma='uop', brutto=None, etap_zus='duzy', chorobowe=True, wariant='81.5'):
+PODSTAWA_ZUS_MAX = 25083   # 250% prognozowanego przeciętnego 2027 (10 033 zł) [źródło: GUS/MF; do sprawdzenia co rok]
+SKLADKI_SPOLECZNE_DZ = 0.3409  # emerytalna 19,52 + rentowa 8 + chorobowa 2,45 + wypadkowa 1,67 + FP 2,45 [%]
+
+
+def zasilek_macierzynski(forma='uop', brutto=None, etap_zus='duzy', chorobowe=True, wariant='81.5', podstawa=None):
     """Zasilek macierzynski netto zl/mies. (srednio przez 12 mies.) do parametru `maternity` silnika.
 
     forma   - 'uop' (podstawa: brutto - 13,71%) albo 'dzialalnosc' (podstawa skladek z etapu ZUS)
@@ -204,7 +208,9 @@ def zasilek_macierzynski(forma='uop', brutto=None, etap_zus='duzy', chorobowe=Tr
         if not chorobowe or etap_zus == 'ulga_na_start':
             return dict(netto=SWIADCZENIE_RODZICIELSKIE, brutto=SWIADCZENIE_RODZICIELSKIE,
                         uwagi=['bez chorobowego / ulga na start: swiadczenie rodzicielskie 1 000 zl przez 52 tyg.'])
-        podstawa = ZUS_ETAPY_2027[etap_zus]['podstawa'] * (1 - ZUS_PRAC)
+        # podstawa zadeklarowana dobrowolnie wyżej przez 12 mies. przed porodem (zasiłek ze średniej 12 mies.;
+        # górna granica 250% prognozowanego przeciętnego, ZUS bada, czy pasuje do przychodu)
+        podstawa = max(ZUS_ETAPY_2027[etap_zus]['podstawa'], min(podstawa or 0, PODSTAWA_ZUS_MAX)) * (1 - ZUS_PRAC)
     sr = 0.815 if wariant == '81.5' else (1.0 + 0.7) / 2
     br = sr * podstawa
     netto = br - max(0.0, 0.12 * br - 300.0)
@@ -380,22 +386,23 @@ def sciezka_z_rynku(brutto_teraz, poziomy, staz_lat=None):
               lata   - typowy staz pracy (lata od startu kariery), od ktorego ludzie podaja ten poziom
               brutto - typowa pensja na poziomie (mediana albo srodek widelek), brutto/mies.
               zrodlo - 'mediana' / 'gus' (raport placowy), 'ogloszenia', 'deklaracja' (ankiety), 'forum'
-    staz_lat - lata pracy osoby dzis; None = poziom ustalany z obecnej pensji
-    Kwoty * KOREKTA_ZRODLA, lata * ROZCIAGNIECIE_TERMINOW. Zwraca dict(kroki=[(lat, brutto)], opis=[...],
+    staz_lat - lata pracy osoby dzis (0 = start kariery); None = poziom ustalany z obecnej pensji
+    Kwoty * KOREKTA_ZRODLA, lata * ROZCIAGNIECIE_TERMINOW; kilka zrodel dla jednej nazwy poziomu = srednia. Zwraca dict(kroki=[(lat, brutto)], opis=[...],
     poziom_teraz=nazwa); kroki wchodza do sciezka_awansow()."""
     if not poziomy:
         return dict(kroki=[], opis=[], poziom_teraz=None)
-    pz = []
+    grupy = {}                       # kilka źródeł dla jednego poziomu -> średnia po korekcie
     for p in poziomy:
         zr = p.get('zrodlo', 'forum')
         if zr not in KOREKTA_ZRODLA: raise ValueError(f"nieznane zrodlo '{zr}' ({', '.join(KOREKTA_ZRODLA)})")
-        pz.append(dict(nazwa=p.get('nazwa', '?'), lata=float(p['lata']) * ROZCIAGNIECIE_TERMINOW[zr],
-                       brutto=float(p['brutto']) * KOREKTA_ZRODLA[zr], zrodlo=zr))
+        grupy.setdefault(p.get('nazwa', '?'), []).append(
+            (float(p['lata']) * ROZCIAGNIECIE_TERMINOW[zr], float(p['brutto']) * KOREKTA_ZRODLA[zr], zr))
+    pz = [dict(nazwa=n, lata=sum(x[0] for x in g) / len(g), brutto=sum(x[1] for x in g) / len(g),
+               zrodlo='+'.join(sorted({x[2] for x in g}))) for n, g in grupy.items()]
     pz.sort(key=lambda p: p['lata'])
-    if staz_lat is not None:
-        teraz = max([i for i, p in enumerate(pz) if p['lata'] <= staz_lat * ROZCIAGNIECIE_TERMINOW[pz[0]['zrodlo']]]
-                    or [0])
-        t0 = float(staz_lat) * ROZCIAGNIECIE_TERMINOW[pz[0]['zrodlo']]
+    if staz_lat is not None:         # poziom ze stażu, nie z pensji (ktoś może zarabiać ponad medianę juniora)
+        t0 = float(staz_lat)
+        teraz = max([i for i, p in enumerate(pz) if p['lata'] <= t0 + 1e-9] or [0])
     else:
         teraz = max([i for i, p in enumerate(pz) if p['brutto'] <= brutto_teraz * 1.05] or [0])
         t0 = pz[teraz]['lata']

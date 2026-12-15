@@ -78,6 +78,10 @@ DEFAULTS = dict(
     # Kto rodzi (v11): 'G' (partner, jak <= v10) albo 'K'. `maternity` może być też liczbą: kwota zasiłku
     # netto zł/mies. przez 12 mies. (dochody.zasilek_macierzynski - zależy od formy i etapu ZUS).
     rodzi='G',
+    # Podział urlopu (v11): (miesięcy, zasiłek netto zł/mies.) drugiej osoby na końcu 12 miesięcy urlopu.
+    # Osoba z `rodzi` wraca wtedy do pracy. W Polsce 9 tygodni urlopu rodzicielskiego jest zarezerwowane
+    # dla drugiego rodzica (nieprzenoszalne); można wziąć więcej.
+    urlop_drugi=(0, 0.0),
     after_birth_factor=0.8, after_birth_months=24,
     # koszt dziecka (0-3 / 3-7 / 7-19 / 19-24 lat) - srednia krajowa ok. 1 716 zl/mies. [zrodlo: Centrum
     # im. Adama Smitha 2026 wg finwire.pl, 2026-12-13]; wczesniej 2 200/2 000/2 200/2 800 (o 15-65% wiecej).
@@ -161,10 +165,11 @@ DEFAULTS = dict(
     partner_death=None, death_cost_share=0.67, death_trav_share=0.6, partner_death_payout=0.0,
     widow_share=0.25, widow_cap=5935,
     outsourcing=(2036, 2046, 1000), insurance=(2033, 2060, 550),
-    extra_flows=(),                            # ogólny kanał wydatków: ((rok, mies), kwota) jednorazowo
+    extra_flows=(),                            # ogólny kanał wydatków: ((rok, mies), kwota) jednorazowo albo (od, do, zł/mies.); od/do: rok lub (rok, mies.); kwota < 0 = wpływ
                                                # albo (rok_od, rok_do, kwota_mies) okresowo; ujemna = przychód
     wedding=((2034, 9), 60000),
     car_run=1300, car_two_from=(2036, 7),
+    car_single_from=None,                       # para: od kiedy osoba główna ma własne auto przed wspólnymi finansami
     car_buys=((2033, 25000), (2036, 80000), (2041, 52500), (2044, 56000), (2049, 42000), (2052, 56000),
               (2057, 42000), (2060, 42000), (2065, 42000), (2068, 42000), (2073, 42000), (2076, 42000),
               (2080, -21000), (2090, -10000)),
@@ -267,10 +272,17 @@ def P(**kw):
         raise ValueError('kid_until musi byc w przedziale 18-30 lat')
     if p['partner_death'] is not None and not p['partner']:
         raise ValueError('partner_death wymaga partner=True')
+    ud = p['urlop_drugi']
+    if not (isinstance(ud, tuple) and len(ud) == 2 and 0 <= ud[0] <= 11
+            and (all(x >= 0 for x in ud[1]) if isinstance(ud[1], (tuple, list)) else ud[1] >= 0)):
+        raise ValueError('urlop_drugi: (miesięcy 0-11, zasiłek netto zł/mies.)')
     if p['rodzi'] not in ('G', 'K'):
         raise ValueError("rodzi: 'G' (partner) albo 'K' (osoba główna)")
     m_ = p['maternity']
-    if not (isinstance(m_, (int, float)) and m_ >= 0) and m_ not in ('uop', 'b2b_std', 'b2b_max'):
+    if isinstance(m_, (tuple, list)):
+        if not m_ or not all(isinstance(x, (int, float)) and x >= 0 for x in m_):
+            raise ValueError('maternity: krotka kwot zasiłku netto na kolejne porody')
+    elif not (m_ in ('uop', 'b2b_std', 'b2b_max') or (isinstance(m_, (int, float)) and not isinstance(m_, bool) and m_ >= 0)):
         raise ValueError("maternity: 'uop', 'b2b_std', 'b2b_max' albo kwota zasiłku netto zł/mies.")
     if not 0 < p['guardrail_trigger'] <= 1 or not 0 <= p['guardrail_cut'] < 1:
         raise ValueError('guardrail_trigger w (0, 1], guardrail_cut w [0, 1)')
@@ -435,7 +447,8 @@ class M:
         cr = p['car_run']; s.CARS = [0.0] * N; c2 = s.mi(*p['car_two_from'])
         for m in range(N):
             a = s.age(m)
-            n = (1 if m >= s.J else (1 if not p['partner'] else 0)) + (1 if (p['partner'] and m >= c2) else 0)
+            solo = p['car_single_from'] is not None and m >= s.mi(*p['car_single_from'])
+            n = (1 if m >= s.J else (1 if (not p['partner'] or solo) else 0)) + (1 if (p['partner'] and m >= c2) else 0)
             if s.dead(m): n = min(n, 1)                                    # po śmierci partnera jedno auto
             s.CARS[m] = cr * n if cr else 0.0
             if a >= 75: s.CARS[m] = min(s.CARS[m], 1000)
@@ -464,12 +477,14 @@ class M:
             a, b = p['capex_years']; n = max(1, (b - a) * 12)
             for m in range(max(0, s.mi(a)), min(N, s.mi(b))): s.EXTRA[m] += p['capex'] / n
         for wpis in p['extra_flows']:
-            if isinstance(wpis[0], (tuple, list)):          # jednorazowy: ((rok, mies), kwota)
+            if len(wpis) == 2:                               # jednorazowy: ((rok, mies), kwota)
                 (ey, em), ev_ = wpis
                 s._add(s.EXTRA, s.mi(ey, em), ev_); s._add(s.LUMP, s.mi(ey, em), ev_)
             else:                                            # okresowy: (rok_od, rok_do, kwota_mies)
-                a, b, v = wpis
-                for m in range(max(0, s.mi(a)), min(N, s.mi(b))): s.EXTRA[m] += v
+                a, b, v = wpis                               # rok albo (rok, mies.); koniec bez tego miesiąca
+                ma = s.mi(*a) if isinstance(a, (tuple, list)) else s.mi(a)
+                mb = s.mi(*b) if isinstance(b, (tuple, list)) else s.mi(b)
+                for m in range(max(0, ma), min(N, mb)): s.EXTRA[m] += v
         if p['partner_death'] and p['partner_death_payout']:
             s._add(s.EXTRA, s.DEATH, -p['partner_death_payout']); s._add(s.LUMP, s.DEATH, -p['partner_death_payout'])
         if p['maternity'] == 'b2b_max':
@@ -607,9 +622,19 @@ class M:
     def _rodzi(s, m, g, who):
         """Dochód osoby, która rodzi (parametr `rodzi`), w roku urlopu i po nim; None = bez zmian."""
         p = s.p
-        if p['rodzi'] != who or not s.B: return None
-        if any(b <= m < b + 12 for b in s.B):            # urlop (nakładające się ciąże liczone raz)
+        if not s.B: return None
+        n2, z2 = p['urlop_drugi']
+        if n2 and p['rodzi'] != who:                    # druga osoba: końcówka urlopu
+            for j, b in enumerate(s.B):
+                if b + 12 - n2 <= m < b + 12:
+                    return float(z2[min(j, len(z2) - 1)] if isinstance(z2, (tuple, list)) else z2)
+            return None
+        if p['rodzi'] != who: return None
+        if any(b <= m < b + 12 - n2 for b in s.B):       # urlop (nakładające się ciąże liczone raz)
             mt = p['maternity']
+            if isinstance(mt, (tuple, list)):                # kwota na każdy poród (v11)
+                i = max(j for j, b in enumerate(s.B) if b <= m)
+                return float(mt[min(i, len(mt) - 1)])
             if isinstance(mt, (int, float)) and not isinstance(mt, bool): return float(mt)
             if mt == 'uop': return g * p['mat_uop_factor'] * s.shock(m, who)
             return min(g, p['mat_b2b_std'] if mt == 'b2b_std' else p['mat_b2b_max']) if g > 0 else \

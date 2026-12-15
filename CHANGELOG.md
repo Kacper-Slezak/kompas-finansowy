@@ -2,6 +2,14 @@
 
 ## 11.0 (14.12.2026)
 
+### Dopisane po przebiegu na prawdziwym profilu (14.12.2026)
+- Awanse z rynku: kilka źródeł dla tego samego poziomu jest uśrednianych po korekcie; poziom dziś liczony ze stażu (`staz`), a nie z pensji – osoba zarabiająca ponad medianę juniora nie dostaje „lat doświadczenia”.
+- Podział urlopu między rodziców (`kto_rodzi`: „Partner(ka), część ja” / „Ja, część partner(ka)”, `urlop_drugi_mies`; silnik `urlop_drugi`) i wariant `urlop_bez_podzialu`.
+- Zasiłek liczony osobno na każdy poród (etap ZUS zmienia się między dziećmi; `maternity` może być krotką kwot).
+- Wyższa podstawa składek ZUS na działalności przez 12 mies. przed porodem (`podstawa_zus_urlop`): wyższy zasiłek, dopłata składek w kosztach.
+- Pytania o stałe wsparcie rodziny w czasie pracy (`wsparcie_rodziny`, `wsparcie_mies`) i pomoc rodzicom na starość (`pomoc_rodzicom`, od roku, ile lat); warunek liczbowy `>0` w pytaniach warunkowych.
+- Poprawki błędów: koszt singla w parze przed wspólnymi finansami nie zmieniał się przy przeprowadzce (akademik → najem); własne auto przed wspólnymi finansami nie było liczone (`car_single_from`); okresowe `extra_flows` z datą (rok, mies.) były czytane jako jednorazowe; w trybie metrażu można podać też liczbę pokoi.
+
 Wersja po scenariuszu testowym 01 (para: studentka stomatologii i junior SRE, mieszkanie, dom, troje dzieci). Wynik v10 (koniec pracy ok. 55 lat) był zbyt optymistyczny; v11 usuwa przyczyny.
 
 **Ścieżka dochodu**
